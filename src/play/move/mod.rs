@@ -14,6 +14,17 @@ use super::{
 ///
 ///
 pub fn make_move(mv: Move, state: &mut GameState) -> Result<(), MoveError> {
+    let piece_on_from = state
+        .position
+        .board
+        .piece(&mv.from_sq())
+        .ok_or(MoveError::new(MoveErrorType::NoPieceOnSquareError(mv.from_sq())))?;
+    if piece_on_from.color() != state.position.side_to_move {
+        return Err(MoveError::new(MoveErrorType::StateMismatch(
+            "piece on from_sq is not side to move".to_string(),
+        )));
+    }
+
     // update 50-move counter before the pieces are moved on the board
     if (mv.captured().is_some())
         | (state.position.board.piece(&mv.from_sq()) == Some(Piece::WhitePawn))
@@ -27,17 +38,17 @@ pub fn make_move(mv: Move, state: &mut GameState) -> Result<(), MoveError> {
     if mv.captured().is_some() & !mv.en_passant() {
         state.position.board.remove_piece(mv.to_sq())?;
     } else if mv.captured().is_some() & mv.en_passant() {
-        let dir = match state.position.side_to_move {
-            Color::White => Direction::South, // white moving, capture black pawn on sq south of en passant sq
-            Color::Black => Direction::North, // black moving, capture white pawn on sq north of en passant sq
+        // Captured pawn is on same file as to_sq (ep square), same rank as from_sq (the rank the capturing pawn came from).
+        // dxe6: from_sq=d5 (rank 5), to_sq=e6 (rank 6) -> remove from e5 = to_sq+South. dxe3: from_sq=d4 (rank 4), to_sq=e3 (rank 3) -> remove from e4 = to_sq+North.
+        let ep_sq = state.position.en_passant.ok_or_else(|| {
+            MoveError::new(MoveErrorType::StateMismatch("Expected en_passant".to_string()))
+        })?;
+        let dir = if mv.from_sq().rank() > mv.to_sq().rank() {
+            Direction::North // capturing pawn came from higher rank (e.g. d4->e3), captured is on ep_sq+North
+        } else {
+            Direction::South // capturing pawn came from lower rank (e.g. d5->e6), captured is on ep_sq+South
         };
-        let capture_sq = match state.position.en_passant {
-            Some(sq) => Square::from_mailbox_no(sq + dir as i8),
-            None => {
-                let msg = "Expected en_passant".to_string();
-                return Err(MoveError::new(MoveErrorType::StateMismatch(msg)));
-            }
-        };
+        let capture_sq = Square::from_mailbox_no(ep_sq + dir as i8);
         let _ = state.position.board.remove_piece(capture_sq)?;
     }
 
@@ -82,10 +93,15 @@ pub fn make_move(mv: Move, state: &mut GameState) -> Result<(), MoveError> {
             CastlingRights::all().0 - CastlingRight::BlackKing as u8;
     };
 
+    // Save en_passant before we change it (so unmake can restore it).
+    state.position.en_passant_history.push(state.position.en_passant);
+
     if mv.pawn_start() {
-        let dir = match state.position.side_to_move {
-            Color::White => Direction::South,
-            Color::Black => Direction::North,
+        // en_passant = square passed over (one step from to_sq toward from_sq). g2->g4: passed = g3 = to_sq+South. g7->g5: passed = g6 = to_sq+North.
+        let dir = if mv.to_sq().rank() > mv.from_sq().rank() {
+            Direction::South // pawn moved to higher rank (e.g. g2->g4), passed square is one rank back
+        } else {
+            Direction::North // pawn moved to lower rank (e.g. g7->g5), passed square is one rank back
         };
         let sq = Square::from_mailbox_no(mv.to_sq() + dir as i8);
         state.position.en_passant = Some(sq);
@@ -114,36 +130,37 @@ pub fn make_move(mv: Move, state: &mut GameState) -> Result<(), MoveError> {
 ///
 ///
 pub fn unmake_move(mv: Move, state: &mut GameState) -> Result<(), MoveError> {
-    if let Some(piece) = mv.promoted() {
-        state.position.board.remove_piece(mv.to_sq())?;
-        let pawn = match piece.color() {
-            Color::White => Piece::WhitePawn,
-            Color::Black => Piece::BlackPawn,
+    // For en passant, restore the captured pawn first (to the empty capture square),
+    // then move the capturing pawn back. Otherwise move_piece(to_sq, from_sq) can
+    // hit "square already taken" when from_sq is still occupied by a friendly pawn
+    // from a sibling branch (e.g. unmake g5->h6 then make h5->g6).
+    if mv.en_passant() {
+        // Captured pawn is on same file as to_sq, same rank as from_sq (the rank the capturing pawn came from).
+        // dxe6: from_sq=d5 (rank 5), to_sq=e6 (rank 6) -> captured on e5 = to_sq+South. dxe3: from_sq=d4 (rank 4), to_sq=e3 (rank 3) -> captured on e4 = to_sq+North.
+        let dir = if mv.from_sq().rank() > mv.to_sq().rank() {
+            Direction::North // capturing pawn came from higher rank (e.g. d4->e3), captured is on to_sq+North
+        } else {
+            Direction::South // capturing pawn came from lower rank (e.g. d5->e6), captured is on to_sq+South
         };
-        state.position.board.add_piece(pawn, mv.from_sq())?;
-    } else {
+        let capture_sq = Square::from_mailbox_no(mv.to_sq() + dir as i8);
+        let captured_pawn = mv.captured().expect("en passant move has captured piece");
+        state.position.board.add_piece(captured_pawn, capture_sq)?;
         state.position.board.move_piece(mv.to_sq(), mv.from_sq())?;
-    }
+    } else {
+        if let Some(piece) = mv.promoted() {
+            state.position.board.remove_piece(mv.to_sq())?;
+            let pawn = match piece.color() {
+                Color::White => Piece::WhitePawn,
+                Color::Black => Piece::BlackPawn,
+            };
+            state.position.board.add_piece(pawn, mv.from_sq())?;
+        } else {
+            state.position.board.move_piece(mv.to_sq(), mv.from_sq())?;
+        }
 
-    if !mv.en_passant() {
         if let Some(piece) = mv.captured() {
             state.position.board.add_piece(piece, mv.to_sq())?;
         }
-        state.position.en_passant = None;
-    }
-
-    if mv.en_passant() {
-        match state.position.side_to_move {
-            Color::White => {
-                let sq = Square::from_mailbox_no(mv.to_sq() + Direction::North as i8);
-                state.position.board.add_piece(Piece::WhitePawn, sq)?
-            }
-            Color::Black => {
-                let sq = Square::from_mailbox_no(mv.to_sq() + Direction::South as i8);
-                state.position.board.add_piece(Piece::BlackPawn, sq)?
-            }
-        };
-        state.position.en_passant = Some(mv.to_sq());
     }
 
     // TODO: idk about the first castling condition
@@ -156,6 +173,14 @@ pub fn unmake_move(mv: Move, state: &mut GameState) -> Result<(), MoveError> {
     state.fifty_move_counter = state.fifty_move_country_hist.pop().ok_or(MoveError::new(
         MoveErrorType::InsufficientHistory("fifty_move_counter".to_string()),
     ))?;
+
+    state.position.en_passant = state
+        .position
+        .en_passant_history
+        .pop()
+        .ok_or(MoveError::new(MoveErrorType::InsufficientHistory(
+            "en_passant".to_string(),
+        )))?;
 
     state.position.castling_permissions =
         state
@@ -615,6 +640,36 @@ mod tests {
             white_ep_state.position.board.piece(&Square::E2),
             Some(Piece::WhitePawn)
         );
+    }
+
+    /// Exact scenario that was failing: white played g7-g5 (en_passant=g6), black plays h5xg6 ep, unmake must restore g5/h5.
+    #[test]
+    fn test_make_unmake_en_passant_h5g6() {
+        // Position after white g7-g5: white P on g5, black p on h5, en passant g6, black to move.
+        let fen = "rnbqkbnr/ppppp2p/8/5Pp1/8/8/PPPPPPP1/RNBQKBNR b KQkq g6 0 2";
+        let mut state = GameState::from_fen(fen).unwrap();
+        assert_eq!(state.position.en_passant, Some(Square::G6));
+        assert_eq!(state.position.board.piece(&Square::G5), Some(Piece::WhitePawn));
+        assert_eq!(state.position.board.piece(&Square::H5), Some(Piece::BlackPawn));
+
+        let h5g6_ep = Move::new(
+            Square::H5,
+            Square::G6,
+            Some(Piece::WhitePawn),
+            None,
+            true,  // en_passant
+            false,
+            false,
+        );
+        assert!(make_move(h5g6_ep, &mut state).is_ok());
+        assert_eq!(state.position.board.piece(&Square::G6), Some(Piece::BlackPawn));
+        assert_eq!(state.position.board.piece(&Square::G5), None);
+        assert_eq!(state.position.board.piece(&Square::H5), None);
+
+        assert!(unmake_move(h5g6_ep, &mut state).is_ok());
+        assert_eq!(state.position.en_passant, Some(Square::G6));
+        assert_eq!(state.position.board.piece(&Square::G5), Some(Piece::WhitePawn));
+        assert_eq!(state.position.board.piece(&Square::H5), Some(Piece::BlackPawn));
     }
 
     #[test]
