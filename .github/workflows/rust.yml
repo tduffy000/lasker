@@ -11,14 +11,23 @@ env:
 
 jobs:
   build:
-
-    runs-on: ubuntu-latest
-
+    runs-on: ubuntu-24.04
     steps:
-    - uses: actions/checkout@v3
-    - name: Build
-      run: cargo build --verbose
-    - name: Run Unit Tests
-      run: cargo test --verbose
-    - name: Run Integration Tests
-      run: bash tests/perft.sh
+      - uses: actions/checkout@v4
+      - name: Build
+        run: cargo build --locked
+      - name: Run unit tests
+        run: cargo test --locked
+
+  perft:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Stockfish
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y stockfish
+      - name: Compare perft totals and moves
+        env:
+          STOCKFISH: /usr/games/stockfish
+        run: python3 tests/compare_perft.py

@@ -1,0 +1,17 @@
+# Depth followed by startpos or a six-field FEN
+1 startpos
+2 startpos
+3 startpos
+4 startpos
+5 startpos
+
+# Capturing a pinning bishop after 1.d4 e5 2.c3 Bb4
+1 rnbqkbnr/pppp1ppp/8/4p3/1b1P4/2P5/PP2PPPP/RNBQKBNR w KQkq - 1 3
+
+# Perft position 3 and a legal en passant capture
+3 8/2p5/3p4/KP5r/1R3p1k/8/4P1P1/8 w - - 0 1
+1 7k/8/8/6pP/8/8/8/K7 w - g6 0 2
+
+# Underpromotion and queenside castling blocked on b1
+1 4k3/P7/8/8/8/8/8/4K3 w - - 0 1
+1 4k3/8/8/8/8/8/8/RN2K3 w Q - 0 1

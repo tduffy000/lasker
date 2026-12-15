@@ -18,10 +18,28 @@ go perft 2
 ```
 This will print the number of valid moves from the starting position to a `depth` of 2.
 
-A test script (mostly copied from [Stockfish](https://github.com/official-stockfish/Stockfish/blob/master/tests/perft.sh)) is contained within [`tests/perft.sh`](./tests/perft.sh) that covers the cases the engine handles (eventually it will actually be correct!),
+### Compare with Stockfish
+
+Install Python 3.9+ and [Stockfish](https://github.com/official-stockfish/Stockfish). Put `stockfish` on your PATH or set `STOCKFISH` to its executable path (for example, `/usr/games/stockfish`).
+The script builds Lasker in release mode and runs both engines on the same positions.
+
 ```sh
-bash tests/perft.sh
+# Starting position at depths 1–5 plus targeted rule checks
+python3 tests/compare_perft.py
+
+# Just one position
+python3 tests/compare_perft.py --depth 4
+python3 tests/compare_perft.py --fen '8/2p5/3p4/KP5r/1R3p1k/8/4P1P1/8 w - - 0 1' --depth 3
 ```
+
+Edit [tests/perft_cases.txt](tests/perft_cases.txt) to change the local and CI suite.
+Each line contains a positive depth followed by `startpos` or a six-field FEN.
+Blank lines and text after `#` are ignored.
+
+The report compares the node total and the count under each first move (perft divide).
+A difference, engine error, invalid result or 120-second timeout per engine and position
+exits nonzero. The [GitHub Actions workflow](.github/workflows/rust.yml) runs the same
+suite independently of `cargo test --locked` on pushes and pull requests to `main`.
 
 ## Resources
 ### Forums
