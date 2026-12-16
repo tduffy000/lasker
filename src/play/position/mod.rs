@@ -11,6 +11,7 @@ pub struct Position {
     pub board: Board,
     pub side_to_move: Color,
     pub en_passant: Option<Square>,
+    pub en_passant_history: Vec<Option<Square>>,
     pub castling_permissions: CastlingRights, // bits = [ wK, wQ, bK, bQ ]
     pub castling_perms_history: Vec<CastlingRights>,
 }
@@ -21,6 +22,7 @@ impl Default for Position {
             board: Board::default(),
             side_to_move: Color::White,
             en_passant: None,
+            en_passant_history: vec![],
             castling_permissions: CastlingRights::all(),
             castling_perms_history: vec![],
         }
@@ -84,6 +86,7 @@ impl Position {
                 }
             }
         }
+        move_gen::add_pawn_captures_of_checkers(self, &mut moves);
         moves
     }
 
@@ -118,5 +121,19 @@ mod tests {
     }
 
     #[test]
-    fn test_legal_moves() {}
+    fn test_legal_moves() {
+        let mut moves: Vec<_> = Position::default()
+            .legal_moves()
+            .map(|mv| mv.to_string())
+            .collect();
+        moves.sort();
+        assert_eq!(
+            moves,
+            [
+                "a2a3", "a2a4", "b1a3", "b1c3", "b2b3", "b2b4", "c2c3", "c2c4",
+                "d2d3", "d2d4", "e2e3", "e2e4", "f2f3", "f2f4", "g1f3", "g1h3",
+                "g2g3", "g2g4", "h2h3", "h2h4",
+            ]
+        );
+    }
 }

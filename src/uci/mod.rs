@@ -41,10 +41,13 @@ pub fn uci_loop() -> Result<(), io::Error> {
         let mut buf = String::new();
         let _ = stdin.read_line(&mut buf);
 
-        if buf.starts_with("position") {
+        if buf.trim() == "quit" {
+            break;
+        } else if buf.starts_with("position") {
             pos = handle_position(buf);
         } else if buf.starts_with("go perft") {
             handle_perft(buf, &mut pos);
         }
     }
+    Ok(())
 }

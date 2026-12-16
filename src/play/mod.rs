@@ -18,7 +18,7 @@ use self::position::Position;
 pub struct GameState {
     pub position: Position,
     pub fifty_move_counter: u8,
-    pub fifty_move_country_hist: Vec<u8>,
+    pub fifty_move_counter_hist: Vec<u8>,
     pub ply: u8,
     pub history_ply: u8,
     pub position_key: u64,
@@ -29,7 +29,7 @@ impl Default for GameState {
         Self {
             position: Position::default(),
             fifty_move_counter: 0,
-            fifty_move_country_hist: vec![],
+            fifty_move_counter_hist: vec![],
             ply: 0,
             history_ply: 0,
             position_key: Default::default(),

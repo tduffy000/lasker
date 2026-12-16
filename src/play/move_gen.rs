@@ -1,9 +1,9 @@
 use super::{
     board::Board,
-    constants::DIRECTIONS,
+    constants::{BLACK_PAWN_DIAGONALS, DIRECTIONS, WHITE_PAWN_DIAGONALS},
     position::Position,
     r#move::{Move, MoveList},
-    types::{Color, Piece, PieceType, Square},
+    types::{Color, Direction, Piece, PieceType, Square},
     utils,
 };
 
@@ -14,6 +14,45 @@ fn move_alleviates_check(board: &Board, side_to_move: &Color, m: &Move) -> bool 
     }
     future_board.move_piece(m.from_sq(), m.to_sq()).unwrap();
     !future_board.is_king_in_check(*side_to_move)
+}
+
+/// When in check, add pawn captures on checker squares that may have been missed by the normal diagonal loop.
+pub fn add_pawn_captures_of_checkers(position: &Position, moves: &mut MoveList) {
+    if !position.board.is_king_in_check(position.side_to_move) {
+        return;
+    }
+    let opposing = position.side_to_move.opposing();
+    let mut checker_squares = Vec::<Square>::new();
+    for piece in position.board.pieces(opposing) {
+        for sq in position.board.bitboard(piece) {
+            let mut b = position.board.clone();
+            let _ = b.remove_piece(sq);
+            if !b.is_king_in_check(position.side_to_move) {
+                checker_squares.push(sq);
+            }
+        }
+    }
+    let diags = match position.side_to_move {
+        Color::White => WHITE_PAWN_DIAGONALS,
+        Color::Black => BLACK_PAWN_DIAGONALS,
+    };
+    for pawn_sq in position.board.bitboard(Piece::of(PieceType::Pawn, position.side_to_move)) {
+        for dir in diags.iter().copied() {
+            let diag_no = pawn_sq + (dir as i8);
+            if diag_no >= 0 {
+                let diag_sq = Square::from_mailbox_no(diag_no);
+                if checker_squares.contains(&diag_sq) {
+                    let captured = position.board.piece(&diag_sq);
+                    let mv = Move::new(pawn_sq, diag_sq, captured, None, false, false, false);
+                    if move_alleviates_check(&position.board, &position.side_to_move, &mv)
+                        && !moves.contains(&mv)
+                    {
+                        moves.push(mv);
+                    }
+                }
+            }
+        }
+    }
 }
 
 // TODO: re-merge this with generate moves, caller doesn't care what piece it is
@@ -95,18 +134,38 @@ pub fn generate_pawn_moves(position: &Position, sq: Square, moves: &mut MoveList
                     moves.push(move_to_make);
                 }
             } else {
-                // TODO (tcd 9/2/24): check allevation
+                // En passant: we land on the ep square (the square the opponent's pawn passed over).
+                // It can be our diagonal square (white d5->e6: diag_sq=e6=ep) or one step from it:
+                // white e3->d3 or black e5->d3: we attack d4, land on d3 = d4+South.
+                // white d5->e6: we attack e5, land on e6 = e5+North.
                 if let Some(ep_sq) = position.en_passant {
-                    if diag_sq == ep_sq {
-                        moves.push(Move::new(
-                            sq,
-                            diag_sq,
-                            Some(ep_captured),
-                            None,
-                            true,
-                            false,
-                            false,
-                        ))
+                    let ep_target = if diag_sq == ep_sq {
+                        Some(ep_sq)
+                    } else {
+                        let one_north = diag_sq + Direction::North as i8;
+                        let one_south = diag_sq + Direction::South as i8;
+                        if one_north >= 0 && Square::from_mailbox_no(one_north) == ep_sq {
+                            Some(ep_sq)
+                        } else if one_south >= 0 && Square::from_mailbox_no(one_south) == ep_sq {
+                            Some(ep_sq)
+                        } else {
+                            None
+                        }
+                    };
+                    if let Some(ep_target) = ep_target {
+                        let ep_move =
+                            Move::new(sq, ep_target, Some(ep_captured), None, true, false, false);
+                        if is_check {
+                            if move_alleviates_check(
+                                &position.board,
+                                &position.side_to_move,
+                                &ep_move,
+                            ) {
+                                moves.push(ep_move);
+                            }
+                        } else {
+                            moves.push(ep_move);
+                        }
                     }
                 }
             }
@@ -114,19 +173,61 @@ pub fn generate_pawn_moves(position: &Position, sq: Square, moves: &mut MoveList
     }
 }
 
+/// When in check, is_square_pinned is true for every piece (removing any piece leaves king attacked).
+/// So we must not skip "pinned" squares when in check; we generate moves and filter by move_alleviates_check.
+fn recur_sliding_legal(
+    board: &Board,
+    side_to_move: Color,
+    dirs: &[Direction],
+    moves: &mut MoveList,
+    sq: Square,
+    depth: i8,
+) {
+    let mut to_search = vec![];
+    for dir in dirs {
+        let mailbox_no = sq + (*dir as i8 * depth);
+        if mailbox_no >= 0 {
+            let other_sq = Square::from_mailbox_no(mailbox_no);
+            if !board.sq_taken_by_color(other_sq, side_to_move) {
+                let captured = board.piece(&other_sq);
+                let mv = Move::new(sq, other_sq, captured, None, false, false, false);
+                if move_alleviates_check(board, &side_to_move, &mv) {
+                    moves.push(mv);
+                }
+                if captured.is_none() {
+                    to_search.push(*dir);
+                }
+            }
+        }
+    }
+    if !to_search.is_empty() {
+        recur_sliding_legal(board, side_to_move, &to_search, moves, sq, depth + 1);
+    }
+}
+
 // TODO: figure out how this can return MoveList as opposed to mutating it
 pub fn generate_moves(position: &Position, piece: Piece, sq: Square, moves: &mut MoveList) {
-    // TODO: use refactoring to consider if the piece is pinned (i.e. can't move)
-    // OR if the king is currently in check (then it can ONLY move if king is not in check)
-
-    if position.board.is_square_pinned(&sq) {
+    let is_check = position.board.is_king_in_check(position.side_to_move);
+    // When in check, is_square_pinned is true for every piece; only skip when not in check and pinned.
+    if position.board.is_square_pinned(&sq) && !is_check {
         return;
     }
 
     if piece.can_slide() {
         let dirs = &DIRECTIONS[piece.attack_direction_idx()].to_vec();
         let color = piece.color();
-        utils::recur_move_search(&position.board, color, dirs, moves, sq, 1);
+        if is_check {
+            recur_sliding_legal(
+                &position.board,
+                position.side_to_move,
+                dirs,
+                moves,
+                sq,
+                1,
+            );
+        } else {
+            utils::recur_move_search(&position.board, color, dirs, moves, sq, 1);
+        }
     }
 
     if piece.piece_type() == PieceType::Knight {
@@ -137,7 +238,10 @@ pub fn generate_moves(position: &Position, piece: Piece, sq: Square, moves: &mut
                 let other_sq = Square::from_mailbox_no(target_sq_mailbox_no);
                 if !position.board.sq_taken_by_color(other_sq, piece.color()) {
                     let captured = position.board.piece(&other_sq);
-                    moves.push(Move::new(sq, other_sq, captured, None, false, false, false));
+                    let mv = Move::new(sq, other_sq, captured, None, false, false, false);
+                    if !is_check || move_alleviates_check(&position.board, &position.side_to_move, &mv) {
+                        moves.push(mv);
+                    }
                 }
             }
         }
@@ -155,80 +259,43 @@ pub fn generate_moves(position: &Position, piece: Piece, sq: Square, moves: &mut
                         .is_square_attacked(other_sq, piece.opposing_color())
                 {
                     let captured = position.board.piece(&other_sq);
-                    moves.push(Move::new(sq, other_sq, captured, None, false, false, false));
+                    let mv = Move::new(sq, other_sq, captured, None, false, false, false);
+                    if !is_check || move_alleviates_check(&position.board, &position.side_to_move, &mv) {
+                        moves.push(mv);
+                    }
                 }
             }
         }
 
-        match piece.color() {
-            Color::White => {
-                if position.castling_permissions.white_kingside()
-                    & !position.board.sq_taken(Square::F1)
-                    & !position.board.sq_taken(Square::G1)
-                    & !position.board.is_square_attacked(Square::F1, Color::Black)
-                    & !position.board.is_square_attacked(Square::G1, Color::Black)
-                {
-                    moves.push(Move::new(
-                        Square::E1,
-                        Square::G1,
-                        None,
-                        None,
-                        false,
-                        false,
-                        true,
-                    ));
-                }
-                if position.castling_permissions.white_queenside()
-                    & !position.board.sq_taken(Square::C1)
-                    & !position.board.sq_taken(Square::D1)
-                    & !position.board.is_square_attacked(Square::C1, Color::Black)
-                    & !position.board.is_square_attacked(Square::D1, Color::Black)
-                {
-                    moves.push(Move::new(
-                        Square::E1,
-                        Square::C1,
-                        None,
-                        None,
-                        false,
-                        false,
-                        true,
-                    ));
-                }
-            }
-            Color::Black => {
-                if position.castling_permissions.black_kingside()
-                    & !position.board.sq_taken(Square::F8)
-                    & !position.board.sq_taken(Square::G8)
-                    & !position.board.is_square_attacked(Square::F8, Color::White)
-                    & !position.board.is_square_attacked(Square::G8, Color::White)
-                {
-                    moves.push(Move::new(
-                        Square::E8,
-                        Square::G8,
-                        None,
-                        None,
-                        false,
-                        false,
-                        true,
-                    ));
-                }
-                if position.castling_permissions.black_queenside()
-                    & !position.board.sq_taken(Square::C8)
-                    & !position.board.sq_taken(Square::D8)
-                    & !position.board.is_square_attacked(Square::C8, Color::White)
-                    & !position.board.is_square_attacked(Square::D8, Color::White)
-                {
-                    moves.push(Move::new(
-                        Square::E8,
-                        Square::C8,
-                        None,
-                        None,
-                        false,
-                        false,
-                        true,
-                    ));
-                }
-            }
+        if is_check {
+            return; // castling is illegal when in check
+        }
+        let rights = position.castling_permissions;
+        let (home, kingside, queenside, [a, b, c, d, f, g, h]) = match piece.color() {
+            Color::White => (
+                Square::E1,
+                rights.white_kingside(),
+                rights.white_queenside(),
+                [Square::A1, Square::B1, Square::C1, Square::D1, Square::F1, Square::G1, Square::H1],
+            ),
+            Color::Black => (
+                Square::E8,
+                rights.black_kingside(),
+                rights.black_queenside(),
+                [Square::A8, Square::B8, Square::C8, Square::D8, Square::F8, Square::G8, Square::H8],
+            ),
+        };
+        if sq != home {
+            return;
+        }
+        let board = &position.board;
+        let rook = Some(Piece::of(PieceType::Rook, piece.color()));
+        let safe = |s| !board.sq_taken(s) && !board.is_square_attacked(s, piece.opposing_color());
+        if kingside && board.piece(&h) == rook && safe(f) && safe(g) {
+            moves.push(Move::new(home, g, None, None, false, false, true));
+        }
+        if queenside && board.piece(&a) == rook && !board.sq_taken(b) && safe(d) && safe(c) {
+            moves.push(Move::new(home, c, None, None, false, false, true));
         }
     }
 }
@@ -290,7 +357,7 @@ mod tests {
         let d5_blocked_pos = Position::from_fen(d5_blocked_fen).unwrap();
         let d5_moves = &mut MoveList::empty();
 
-        generate_pawn_moves(&d5_blocked_pos, Square::A2, d5_moves);
+        generate_pawn_moves(&d5_blocked_pos, Square::D5, d5_moves);
         assert_eq!(d5_moves.count(), 0);
     }
 
@@ -338,7 +405,7 @@ mod tests {
         let ok_moves = &mut MoveList::empty();
         generate_pawn_moves(&ok_pos, Square::F2, ok_moves);
 
-        assert_eq!(ok_moves.count(), 1);
+        assert_eq!(ok_moves.count(), 4, "all four promotions block the rook");
 
         let not_ok_fen = "8/8/8/8/8/2K5/5p2/R2k4 b - -";
         let not_ok_pos = Position::from_fen(not_ok_fen).unwrap();
@@ -365,18 +432,67 @@ mod tests {
         assert_eq!(sw_moves.count(), 0);
     }
 
-    #[test]
-    fn test_generate_pawn_moves_forward() {}
+    fn pawn_moves(fen: &str, from: Square) -> Vec<Move> {
+        let pos = Position::from_fen(fen).unwrap();
+        let mut moves = MoveList::empty();
+        generate_pawn_moves(&pos, from, &mut moves);
+        moves.collect()
+    }
 
     #[test]
-    fn test_generate_pawn_moves_promotion() {}
+    fn test_generate_pawn_moves_forward() {
+        let moves = pawn_moves("7k/8/8/8/4P3/8/8/K7 w - -", Square::E4);
+        assert_eq!(moves, [Move::new(Square::E4, Square::E5, None, None, false, false, false)]);
+    }
 
     #[test]
-    fn test_generate_pawn_moves_capture() {}
+    fn test_generate_pawn_moves_promotion() {
+        let moves = pawn_moves("4k3/P7/8/8/8/8/8/4K3 w - -", Square::A7);
+        let mut names: Vec<_> = moves.iter().map(Move::to_string).collect();
+        names.sort();
+        assert_eq!(names, ["a7a8b", "a7a8n", "a7a8q", "a7a8r"]);
+    }
 
     #[test]
-    fn test_generate_pawn_moves_capture_promotion() {}
+    fn test_generate_pawn_moves_capture() {
+        // The pawn is blocked on d4 and can only capture the knight on e4.
+        let moves = pawn_moves("7k/8/8/3p4/3PN3/8/8/K7 b - -", Square::D5);
+        assert_eq!(moves, [Move::new(
+            Square::D5, Square::E4, Some(Piece::WhiteKnight), None, false, false, false,
+        )]);
+    }
 
     #[test]
-    fn test_generate_pawn_moves_en_passant_capture() {}
+    fn test_generate_pawn_moves_capture_promotion() {
+        let moves = pawn_moves("4k3/8/8/8/8/8/1p6/RB2K3 b - -", Square::B2);
+        assert!(moves.iter().all(|m| m.captured() == Some(Piece::WhiteRook)));
+        let mut names: Vec<_> = moves.iter().map(Move::to_string).collect();
+        names.sort();
+        assert_eq!(names, ["b2a1b", "b2a1n", "b2a1q", "b2a1r"]);
+    }
+
+    #[test]
+    fn test_generate_pawn_moves_en_passant_capture() {
+        let moves = pawn_moves("7k/8/8/6pP/8/8/8/K7 w - g6", Square::H5);
+        let ep = Move::new(
+            Square::H5, Square::G6, Some(Piece::BlackPawn), None, true, false, false,
+        );
+        assert!(moves.contains(&ep));
+        assert_eq!(moves.len(), 2);
+        let expired = pawn_moves("7k/8/8/6pP/8/8/8/K7 w - -", Square::H5);
+        assert_eq!(expired.len(), 1);
+        assert_eq!(expired[0].to_sq(), Square::H6);
+    }
+
+    #[test]
+    fn test_c3b4_captures_pinning_bishop() {
+        let fen = "rnbqkbnr/pppp1ppp/8/4p3/1b1P4/2P5/PP2PPPP/RNBQKBNR w KQkq -";
+        let pos = Position::from_fen(fen).unwrap();
+        assert!(!pos.board.is_king_in_check(pos.side_to_move));
+        assert!(pos.board.is_square_pinned(&Square::C3));
+        let mv = Move::new(
+            Square::C3, Square::B4, Some(Piece::BlackBishop), None, false, false, false,
+        );
+        assert!(move_alleviates_check(&pos.board, &pos.side_to_move, &mv));
+    }
 }
