@@ -7,7 +7,7 @@ use crate::play::{
 
 use super::{
     error::{MoveError, MoveErrorType},
-    types::{CastlingRight, CastlingRights, Color, Direction, File},
+    types::{CastlingRight, CastlingRights, Color, Direction, File, PieceType},
     GameState,
 };
 
@@ -23,16 +23,6 @@ pub fn make_move(mv: Move, state: &mut GameState) -> Result<(), MoveError> {
         return Err(MoveError::new(MoveErrorType::StateMismatch(
             "piece on from_sq is not side to move".to_string(),
         )));
-    }
-
-    // update 50-move counter before the pieces are moved on the board
-    if (mv.captured().is_some())
-        | (state.position.board.piece(&mv.from_sq()) == Some(Piece::WhitePawn))
-        | (state.position.board.piece(&mv.from_sq()) == Some(Piece::BlackPawn))
-    {
-        state.fifty_move_counter = 0;
-    } else {
-        state.fifty_move_counter += 1;
     }
 
     if mv.captured().is_some() & !mv.en_passant() {
@@ -116,9 +106,15 @@ pub fn make_move(mv: Move, state: &mut GameState) -> Result<(), MoveError> {
         state.position.board.add_piece(piece, mv.to_sq())?;
     }
 
+    state.fifty_move_counter_hist.push(state.fifty_move_counter);
+    if mv.captured().is_some() || piece_on_from.piece_type() == PieceType::Pawn {
+        state.fifty_move_counter = 0;
+    } else {
+        state.fifty_move_counter += 1;
+    }
+
     state.ply += 1;
     state.position.flip_side();
-    state.fifty_move_country_hist.push(state.fifty_move_counter);
     state
         .position
         .castling_perms_history
@@ -170,7 +166,7 @@ pub fn unmake_move(mv: Move, state: &mut GameState) -> Result<(), MoveError> {
     state.ply -= 1;
     state.position.flip_side();
 
-    state.fifty_move_counter = state.fifty_move_country_hist.pop().ok_or(MoveError::new(
+    state.fifty_move_counter = state.fifty_move_counter_hist.pop().ok_or(MoveError::new(
         MoveErrorType::InsufficientHistory("fifty_move_counter".to_string()),
     ))?;
 
@@ -392,6 +388,10 @@ impl MoveList {
         self.count
     }
 
+    pub fn contains(&self, mv: &Move) -> bool {
+        (0..self.count as usize).any(|i| self.inner[i] == *mv)
+    }
+
     // TODO: add accessor for nonempty moves as vec
 }
 
@@ -481,10 +481,77 @@ mod tests {
         assert!(mv.castle());
     }
 
+    fn assert_round_trip(state: &mut GameState, original: &GameState, mv: Move) {
+        make_move(mv, state).unwrap_or_else(|err| panic!("make {mv}: {err:?}"));
+        unmake_move(mv, state).unwrap_or_else(|err| panic!("unmake {mv}: {err:?}"));
+        assert_eq!(&*state, original, "state changed after undoing {mv}");
+    }
+
+    #[test]
+    fn test_make_unmake_startpos() {
+        let mut state = GameState::default();
+        let original = state.clone();
+        let moves = state.position.legal_moves();
+        assert_eq!(moves.count(), 20);
+
+        for mv in moves {
+            assert_round_trip(&mut state, &original, mv);
+        }
+    }
+
+    #[test]
+    fn test_make_unmake_pawn_push_after_knight_move() {
+        // Start with a nonzero clock and a previous move on the history stacks.
+        let mut state = GameState::default();
+        let knight = Move::new(Square::G1, Square::F3, None, None, false, false, false);
+        make_move(knight, &mut state).unwrap();
+        assert_eq!(state.fifty_move_counter, 1);
+
+        let original = state.clone();
+        let push = Move::new(Square::D7, Square::D5, None, None, false, true, false);
+        assert_round_trip(&mut state, &original, push);
+    }
+
+    #[test]
+    fn test_make_unmake_capture_resets_halfmove_clock() {
+        let mut state = GameState::from_fen("4k3/8/8/3p4/8/2N5/8/4K3 w - - 7 5").unwrap();
+        // FEN parsing does not yet load the halfmove clock.
+        state.fifty_move_counter = 7;
+        let original = state.clone();
+        let mv = Move::new(
+            Square::C3,
+            Square::D5,
+            Some(Piece::BlackPawn),
+            None,
+            false,
+            false,
+            false,
+        );
+        make_move(mv, &mut state).unwrap();
+        assert_eq!(state.fifty_move_counter, 0);
+        unmake_move(mv, &mut state).unwrap();
+        assert_eq!(state, original);
+    }
+
+    #[test]
+    fn test_make_unmake_promotions_from_same_position() {
+        // White can promote on b8 or capture the rook on a8 and promote.
+        let mut state = GameState::from_fen("r3k3/1P6/8/8/8/8/8/4K3 w q - 0 1").unwrap();
+        let original = state.clone();
+        let mut quiet = false;
+        let mut capture = false;
+        for mv in state.position.legal_moves().filter(|m| m.promoted().is_some()) {
+            quiet |= mv.captured().is_none();
+            capture |= mv.captured().is_some();
+            assert_round_trip(&mut state, &original, mv);
+        }
+        assert!(quiet && capture, "expected both quiet and capture promotions");
+    }
+
     #[test]
     fn test_make_unmake_move_simple() {
         let mut state = GameState::default();
-        let mv = Move::new(Square::A2, Square::A3, None, None, false, true, false);
+        let mv = Move::new(Square::A2, Square::A3, None, None, false, false, false);
         assert_eq!(state.position.board.piece(&Square::A3), None);
         assert_eq!(state.fifty_move_counter, 0);
         assert_eq!(state.ply, 0);
@@ -503,92 +570,25 @@ mod tests {
 
     #[test]
     fn test_make_unmake_move_castling() {
-        let fen = "r3k2r/pppn1bpp/3pqn2/4pp2/2B1P1b1/1PN2N2/PBPPQPPP/R3K2R w KQkq - 0 1";
-        let mut state = GameState::from_fen(fen).unwrap();
-
-        // white kingside
-        let wk_side_castle_mv = Move::new(Square::E1, Square::G1, None, None, false, false, true);
-        assert_eq!(
-            state.position.board.piece(&Square::E1),
-            Some(Piece::WhiteKing)
-        );
-        assert_eq!(
-            state.position.board.piece(&Square::H1),
-            Some(Piece::WhiteRook)
-        );
-        assert!(make_move(wk_side_castle_mv, &mut state).is_ok());
-        assert_eq!(
-            state.position.board.piece(&Square::G1),
-            Some(Piece::WhiteKing)
-        );
-        assert_eq!(
-            state.position.board.piece(&Square::F1),
-            Some(Piece::WhiteRook)
-        );
-        assert!(unmake_move(wk_side_castle_mv, &mut state).is_ok());
-
-        // white queenside
-        let wq_side_castle_mv = Move::new(Square::E1, Square::C1, None, None, false, false, true);
-        assert_eq!(
-            state.position.board.piece(&Square::E1),
-            Some(Piece::WhiteKing)
-        );
-        assert_eq!(
-            state.position.board.piece(&Square::A1),
-            Some(Piece::WhiteRook)
-        );
-        assert!(make_move(wq_side_castle_mv, &mut state).is_ok());
-        assert_eq!(
-            state.position.board.piece(&Square::C1),
-            Some(Piece::WhiteKing)
-        );
-        assert_eq!(
-            state.position.board.piece(&Square::D1),
-            Some(Piece::WhiteRook)
-        );
-        assert!(unmake_move(wq_side_castle_mv, &mut state).is_ok());
-
-        // black kingside
-        let bk_side_castle_mv = Move::new(Square::E8, Square::C8, None, None, false, false, true);
-        assert_eq!(
-            state.position.board.piece(&Square::E8),
-            Some(Piece::BlackKing)
-        );
-        assert_eq!(
-            state.position.board.piece(&Square::A8),
-            Some(Piece::BlackRook)
-        );
-        assert!(make_move(bk_side_castle_mv, &mut state).is_ok());
-        assert_eq!(
-            state.position.board.piece(&Square::C8),
-            Some(Piece::BlackKing)
-        );
-        assert_eq!(
-            state.position.board.piece(&Square::D8),
-            Some(Piece::BlackRook)
-        );
-        assert!(unmake_move(bk_side_castle_mv, &mut state).is_ok());
-
-        // black queenside
-        let bq_side_castle_mv = Move::new(Square::E8, Square::G8, None, None, false, false, true);
-        assert_eq!(
-            state.position.board.piece(&Square::E8),
-            Some(Piece::BlackKing)
-        );
-        assert_eq!(
-            state.position.board.piece(&Square::H8),
-            Some(Piece::BlackRook)
-        );
-        assert!(make_move(bq_side_castle_mv, &mut state).is_ok());
-        assert_eq!(
-            state.position.board.piece(&Square::G8),
-            Some(Piece::BlackKing)
-        );
-        assert_eq!(
-            state.position.board.piece(&Square::F8),
-            Some(Piece::BlackRook)
-        );
-        assert!(unmake_move(bq_side_castle_mv, &mut state).is_ok());
+        use Square::*;
+        for (side, from, to, rook_from, rook_to, king, rook) in [
+            ("w", E1, G1, H1, F1, Piece::WhiteKing, Piece::WhiteRook),
+            ("w", E1, C1, A1, D1, Piece::WhiteKing, Piece::WhiteRook),
+            ("b", E8, G8, H8, F8, Piece::BlackKing, Piece::BlackRook),
+            ("b", E8, C8, A8, D8, Piece::BlackKing, Piece::BlackRook),
+        ] {
+            let fen = format!("r3k2r/8/8/8/8/8/8/R3K2R {side} KQkq - 0 1");
+            let mut state = GameState::from_fen(fen).unwrap();
+            let original = state.clone();
+            let mv = Move::new(from, to, None, None, false, false, true);
+            make_move(mv, &mut state).unwrap();
+            assert_eq!(state.position.board.piece(&from), None);
+            assert_eq!(state.position.board.piece(&rook_from), None);
+            assert_eq!(state.position.board.piece(&to), Some(king));
+            assert_eq!(state.position.board.piece(&rook_to), Some(rook));
+            unmake_move(mv, &mut state).unwrap();
+            assert_eq!(state, original, "undo {from:?} to {to:?}");
+        }
     }
 
     #[test]
@@ -610,6 +610,8 @@ mod tests {
         // make pawn start move
         assert!(make_move(pawn_start_mv, &mut white_ep_state).is_ok());
         assert_eq!(white_ep_state.position.en_passant, Some(Square::E3));
+
+        let before_capture = white_ep_state.clone();
 
         // make capture move
         assert!(make_move(capture_mv, &mut white_ep_state).is_ok());
@@ -633,6 +635,8 @@ mod tests {
         );
         assert!(!white_ep_state.position.board.sq_taken(Square::E3));
 
+        assert_eq!(white_ep_state, before_capture);
+
         // unmake pawn start move
         assert!(unmake_move(pawn_start_mv, &mut white_ep_state).is_ok());
         assert_eq!(white_ep_state.position.en_passant, None);
@@ -642,39 +646,30 @@ mod tests {
         );
     }
 
-    /// Exact scenario that was failing: white played g7-g5 (en_passant=g6), black plays h5xg6 ep, unmake must restore g5/h5.
     #[test]
     fn test_make_unmake_en_passant_h5g6() {
-        // Position after white g7-g5: white P on g5, black p on h5, en passant g6, black to move.
-        let fen = "rnbqkbnr/ppppp2p/8/5Pp1/8/8/PPPPPPP1/RNBQKBNR b KQkq g6 0 2";
-        let mut state = GameState::from_fen(fen).unwrap();
-        assert_eq!(state.position.en_passant, Some(Square::G6));
-        assert_eq!(state.position.board.piece(&Square::G5), Some(Piece::WhitePawn));
-        assert_eq!(state.position.board.piece(&Square::H5), Some(Piece::BlackPawn));
-
-        let h5g6_ep = Move::new(
-            Square::H5,
-            Square::G6,
-            Some(Piece::WhitePawn),
-            None,
-            true,  // en_passant
-            false,
-            false,
+        // Black just played g7-g5. White can capture on g6.
+        let mut state = GameState::from_fen("7k/8/8/6pP/8/8/8/K7 w - g6 0 2").unwrap();
+        let original = state.clone();
+        let mv = Move::new(
+            Square::H5, Square::G6, Some(Piece::BlackPawn), None, true, false, false,
         );
-        assert!(make_move(h5g6_ep, &mut state).is_ok());
-        assert_eq!(state.position.board.piece(&Square::G6), Some(Piece::BlackPawn));
+        assert_eq!(state.position.board.piece(&Square::H5), Some(Piece::WhitePawn));
+        assert_eq!(state.position.board.piece(&Square::G5), Some(Piece::BlackPawn));
+        assert_eq!(state.position.en_passant, Some(Square::G6));
+        assert_eq!(mv.captured(), Some(Piece::BlackPawn));
+        make_move(mv, &mut state).unwrap();
+        assert_eq!(state.position.board.piece(&Square::G6), Some(Piece::WhitePawn));
         assert_eq!(state.position.board.piece(&Square::G5), None);
         assert_eq!(state.position.board.piece(&Square::H5), None);
-
-        assert!(unmake_move(h5g6_ep, &mut state).is_ok());
-        assert_eq!(state.position.en_passant, Some(Square::G6));
-        assert_eq!(state.position.board.piece(&Square::G5), Some(Piece::WhitePawn));
-        assert_eq!(state.position.board.piece(&Square::H5), Some(Piece::BlackPawn));
+        assert_eq!(state.position.en_passant, None);
+        unmake_move(mv, &mut state).unwrap();
+        assert_eq!(state, original);
     }
 
     #[test]
     fn test_make_unmake_move_capture() {
-        let starting_fen = "rnbqkb1r/ppp1pppp/5n2/3p2B1/3P4/2N5/PPP1PPPP/R2QKBNR b KQkq - 0 1";
+        let starting_fen = "rnbqkb1r/ppp1pppp/5n2/3p2B1/3P4/2N5/PPP1PPPP/R2QKBNR w KQkq - 0 1";
         let mut state = GameState::from_fen(starting_fen).unwrap();
 
         let capture_black_knight_f6 = Move::new(
@@ -692,7 +687,7 @@ mod tests {
             Some(Piece::WhiteBishop),
             None,
             false,
-            true,
+            false,
             false,
         );
 
@@ -754,7 +749,7 @@ mod tests {
 
     #[test]
     fn test_make_unmake_move_capture_promotion() {
-        let fen = "6b1/5P2/7n/8/8/2K5/7p/4k1R1 w - - 0 1";
+        let fen = "6b1/5P2/7n/8/8/2K5/4k2p/6R1 w - - 0 1";
         let mut state = GameState::from_fen(fen).unwrap();
 
         let white_take_g8_promo = Move::new(
@@ -783,7 +778,18 @@ mod tests {
     }
 
     #[test]
-    fn test_make_unmake_move_pawn_start() {}
+    fn test_make_unmake_move_pawn_start() {
+        let mut state = GameState::default();
+        let original = state.clone();
+        let mv = Move::new(Square::E2, Square::E4, None, None, false, true, false);
+        make_move(mv, &mut state).unwrap();
+        assert_eq!(state.position.board.piece(&Square::E2), None);
+        assert_eq!(state.position.board.piece(&Square::E4), Some(Piece::WhitePawn));
+        assert_eq!(state.position.en_passant, Some(Square::E3));
+        assert_eq!(state.position.side_to_move, Color::Black);
+        unmake_move(mv, &mut state).unwrap();
+        assert_eq!(state, original);
+    }
 
     #[test]
     fn test_move_list_push() {
