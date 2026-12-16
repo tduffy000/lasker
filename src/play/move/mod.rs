@@ -11,8 +11,31 @@ use super::{
     GameState,
 };
 
-///
-///
+fn castling_rook_squares(mv: Move) -> Result<(Square, Square), MoveError> {
+    match (mv.from_sq(), mv.to_sq()) {
+        (Square::E1, Square::G1) => Ok((Square::H1, Square::F1)),
+        (Square::E1, Square::C1) => Ok((Square::A1, Square::D1)),
+        (Square::E8, Square::G8) => Ok((Square::H8, Square::F8)),
+        (Square::E8, Square::C8) => Ok((Square::A8, Square::D8)),
+        _ => Err(MoveError::new(MoveErrorType::StateMismatch(
+            "Invalid castling squares".to_string(),
+        ))),
+    }
+}
+
+// A rook loses its right whether it moves or is captured on its home square.
+fn revoke_castling_rights(rights: &mut CastlingRights, piece: Piece, square: Square) {
+    match (piece, square) {
+        (Piece::WhiteKing, _) => rights.unset_white_bits(),
+        (Piece::BlackKing, _) => rights.unset_black_bits(),
+        (Piece::WhiteRook, Square::A1) => rights.0 &= !(CastlingRight::WhiteQueen as u8),
+        (Piece::WhiteRook, Square::H1) => rights.0 &= !(CastlingRight::WhiteKing as u8),
+        (Piece::BlackRook, Square::A8) => rights.0 &= !(CastlingRight::BlackQueen as u8),
+        (Piece::BlackRook, Square::H8) => rights.0 &= !(CastlingRight::BlackKing as u8),
+        _ => {}
+    }
+}
+
 pub fn make_move(mv: Move, state: &mut GameState) -> Result<(), MoveError> {
     let piece_on_from = state
         .position
@@ -42,46 +65,11 @@ pub fn make_move(mv: Move, state: &mut GameState) -> Result<(), MoveError> {
         let _ = state.position.board.remove_piece(capture_sq)?;
     }
 
-    state.position.board.move_piece(mv.from_sq(), mv.to_sq())?;
     if mv.castle() {
-        if mv.from_sq() == Square::E1 {
-            if mv.to_sq() == Square::G1 {
-                state.position.board.move_piece(Square::H1, Square::F1)?
-            } else if mv.to_sq() == Square::C1 {
-                state.position.board.move_piece(Square::A1, Square::D1)?
-            }
-            state.position.castling_permissions.unset_white_bits();
-        } else if mv.from_sq() == Square::E8 {
-            if mv.to_sq() == Square::G8 {
-                state.position.board.move_piece(Square::H8, Square::F8)?
-            } else if mv.to_sq() == Square::C8 {
-                state.position.board.move_piece(Square::A8, Square::D8)?
-            }
-
-            state.position.castling_permissions.unset_black_bits();
-        }
+        let (from, to) = castling_rook_squares(mv)?;
+        state.position.board.move_piece(from, to)?;
     }
-    if (mv.from_sq() == Square::A1)
-        & (state.position.board.piece(&Square::A1) == Some(Piece::WhiteRook))
-    {
-        state.position.castling_permissions.0 &=
-            CastlingRights::all().0 - CastlingRight::WhiteQueen as u8;
-    } else if (mv.from_sq() == Square::H1)
-        & (state.position.board.piece(&Square::H1) == Some(Piece::WhiteRook))
-    {
-        state.position.castling_permissions.0 &=
-            CastlingRights::all().0 - CastlingRight::WhiteKing as u8;
-    } else if (mv.from_sq() == Square::A8)
-        & (state.position.board.piece(&Square::A8) == Some(Piece::BlackRook))
-    {
-        state.position.castling_permissions.0 &=
-            CastlingRights::all().0 - CastlingRight::BlackQueen as u8;
-    } else if (mv.from_sq() == Square::H8)
-        & (state.position.board.piece(&Square::H8) == Some(Piece::BlackRook))
-    {
-        state.position.castling_permissions.0 &=
-            CastlingRights::all().0 - CastlingRight::BlackKing as u8;
-    };
+    state.position.board.move_piece(mv.from_sq(), mv.to_sq())?;
 
     // Save en_passant before we change it (so unmake can restore it).
     state.position.en_passant_history.push(state.position.en_passant);
@@ -115,10 +103,12 @@ pub fn make_move(mv: Move, state: &mut GameState) -> Result<(), MoveError> {
 
     state.ply += 1;
     state.position.flip_side();
-    state
-        .position
-        .castling_perms_history
-        .push(state.position.castling_permissions);
+    let rights = &mut state.position.castling_permissions;
+    state.position.castling_perms_history.push(*rights);
+    revoke_castling_rights(rights, piece_on_from, mv.from_sq());
+    if let Some(captured) = mv.captured() {
+        revoke_castling_rights(rights, captured, mv.to_sq());
+    }
 
     Ok(())
 }
@@ -159,9 +149,10 @@ pub fn unmake_move(mv: Move, state: &mut GameState) -> Result<(), MoveError> {
         }
     }
 
-    // TODO: idk about the first castling condition
-
-    if mv.pawn_start() {}
+    if mv.castle() {
+        let (from, to) = castling_rook_squares(mv)?;
+        state.position.board.move_piece(to, from)?;
+    }
 
     state.ply -= 1;
     state.position.flip_side();
@@ -487,6 +478,84 @@ mod tests {
         assert_eq!(&*state, original, "state changed after undoing {mv}");
     }
 
+    // Check the forward state as well as every intermediate position on undo.
+    fn check_sequence(mut state: GameState, steps: &[(Square, Square, u8, &str)]) {
+        let mut history = Vec::new();
+        for &(from, to, clock, rights) in steps {
+            let mv = state
+                .position
+                .legal_moves()
+                .find(|m| m.from_sq() == from && m.to_sq() == to)
+                .unwrap_or_else(|| panic!("missing move {from:?} to {to:?}"));
+            history.push((mv, state.clone()));
+            make_move(mv, &mut state).unwrap();
+            assert_eq!(state.fifty_move_counter, clock, "clock after {mv}");
+            assert_eq!(
+                state.position.castling_permissions,
+                CastlingRights::from_fen(rights).unwrap(),
+                "rights after {mv}"
+            );
+        }
+        for (mv, before) in history.into_iter().rev() {
+            unmake_move(mv, &mut state).unwrap();
+            assert_eq!(state, before, "undo {mv}");
+        }
+    }
+
+    #[test]
+    fn test_make_unmake_both_sides_castle() {
+        check_sequence(
+            GameState::default(),
+            &[
+                (Square::G1, Square::F3, 1, "KQkq"),
+                (Square::G8, Square::F6, 2, "KQkq"),
+                (Square::G2, Square::G3, 0, "KQkq"),
+                (Square::G7, Square::G6, 0, "KQkq"),
+                (Square::F1, Square::G2, 1, "KQkq"),
+                (Square::F8, Square::G7, 2, "KQkq"),
+                (Square::E1, Square::G1, 3, "kq"),
+                (Square::E8, Square::G8, 4, "-"),
+            ],
+        );
+    }
+
+    #[test]
+    fn test_make_unmake_returning_home_does_not_restore_castling_rights() {
+        let state = GameState::from_fen("r3k3/8/8/8/8/8/8/4K2R w Kq - 0 1").unwrap();
+        check_sequence(
+            state,
+            &[
+                (Square::H1, Square::H2, 1, "q"),
+                (Square::E8, Square::E7, 2, "-"),
+                (Square::H2, Square::H1, 3, "-"),
+                (Square::E7, Square::E8, 4, "-"),
+            ],
+        );
+    }
+
+    #[test]
+    fn test_make_unmake_halfmove_clock_at_100() {
+        let mut state = GameState::from_fen("4k3/8/8/8/8/8/8/4K2R w - - 99 60").unwrap();
+        // FEN parsing currently ignores the clock.
+        state.fifty_move_counter = 99;
+        check_sequence(state, &[(Square::H1, Square::H2, 100, "-")]);
+    }
+
+    #[test]
+    fn test_castling_requires_safe_king_path_and_rook() {
+        for fen in [
+            "k3r3/8/8/8/8/8/8/4K2R w K - 0 1", // in check on e1
+            "k4r2/8/8/8/8/8/8/4K2R w K - 0 1", // through check on f1
+            "k5r1/8/8/8/8/8/8/4K2R w K - 0 1", // into check on g1
+            "r3k3/8/8/8/8/8/8/2R4K b q - 0 1", // into check on c8
+            "4k3/8/8/8/8/8/8/4K3 w KQ - 0 1",  // stale rights, no rooks
+            "4k3/8/8/8/8/8/8/R3K2R w - - 0 1", // rooks present, no rights
+        ] {
+            let state = GameState::from_fen(fen).unwrap();
+            assert!(!state.position.legal_moves().any(|mv| mv.castle()), "{fen}");
+        }
+    }
+
     #[test]
     fn test_make_unmake_startpos() {
         let mut state = GameState::default();
@@ -536,14 +605,23 @@ mod tests {
     #[test]
     fn test_make_unmake_promotions_from_same_position() {
         // White can promote on b8 or capture the rook on a8 and promote.
-        let mut state = GameState::from_fen("r3k3/1P6/8/8/8/8/8/4K3 w q - 0 1").unwrap();
+        let mut state = GameState::from_fen("r3k3/1P6/8/8/8/8/8/4K3 w q - 7 5").unwrap();
+        state.fifty_move_counter = 7;
         let original = state.clone();
         let mut quiet = false;
         let mut capture = false;
         for mv in state.position.legal_moves().filter(|m| m.promoted().is_some()) {
             quiet |= mv.captured().is_none();
             capture |= mv.captured().is_some();
-            assert_round_trip(&mut state, &original, mv);
+            make_move(mv, &mut state).unwrap();
+            assert_eq!(state.fifty_move_counter, 0, "clock after {mv}");
+            assert_eq!(
+                state.position.castling_permissions.black_queenside(),
+                mv.captured().is_none(),
+                "rights after {mv}"
+            );
+            unmake_move(mv, &mut state).unwrap();
+            assert_eq!(state, original, "undo {mv}");
         }
         assert!(quiet && capture, "expected both quiet and capture promotions");
     }
@@ -570,12 +648,11 @@ mod tests {
 
     #[test]
     fn test_make_unmake_move_castling() {
-        use Square::*;
         for (side, from, to, rook_from, rook_to, king, rook) in [
-            ("w", E1, G1, H1, F1, Piece::WhiteKing, Piece::WhiteRook),
-            ("w", E1, C1, A1, D1, Piece::WhiteKing, Piece::WhiteRook),
-            ("b", E8, G8, H8, F8, Piece::BlackKing, Piece::BlackRook),
-            ("b", E8, C8, A8, D8, Piece::BlackKing, Piece::BlackRook),
+            ("w", Square::E1, Square::G1, Square::H1, Square::F1, Piece::WhiteKing, Piece::WhiteRook),
+            ("w", Square::E1, Square::C1, Square::A1, Square::D1, Piece::WhiteKing, Piece::WhiteRook),
+            ("b", Square::E8, Square::G8, Square::H8, Square::F8, Piece::BlackKing, Piece::BlackRook),
+            ("b", Square::E8, Square::C8, Square::A8, Square::D8, Piece::BlackKing, Piece::BlackRook),
         ] {
             let fen = format!("r3k2r/8/8/8/8/8/8/R3K2R {side} KQkq - 0 1");
             let mut state = GameState::from_fen(fen).unwrap();
@@ -586,8 +663,57 @@ mod tests {
             assert_eq!(state.position.board.piece(&rook_from), None);
             assert_eq!(state.position.board.piece(&to), Some(king));
             assert_eq!(state.position.board.piece(&rook_to), Some(rook));
+            let remaining = if side == "w" { "kq" } else { "KQ" };
+            assert_eq!(
+                state.position.castling_permissions,
+                CastlingRights::from_fen(remaining).unwrap()
+            );
             unmake_move(mv, &mut state).unwrap();
             assert_eq!(state, original, "undo {from:?} to {to:?}");
+        }
+    }
+
+    #[test]
+    fn test_make_unmake_castling_rights() {
+        for (side, from, to, remaining) in [
+            ("w", Square::E1, Square::E2, "kq"),
+            ("b", Square::E8, Square::E7, "KQ"),
+            ("w", Square::H1, Square::H2, "Qkq"),
+            ("w", Square::A1, Square::A2, "Kkq"),
+            ("b", Square::H8, Square::H7, "KQq"),
+            ("b", Square::A8, Square::A7, "KQk"),
+            ("w", Square::H1, Square::H8, "Qq"),
+            ("b", Square::A8, Square::A1, "Kk"),
+        ] {
+            let fen = format!("r3k2r/8/8/8/8/8/8/R3K2R {side} KQkq - 0 1");
+            let mut state = GameState::from_fen(fen).unwrap();
+            let original = state.clone();
+            let mv = state.position.legal_moves()
+                .find(|m| m.from_sq() == from && m.to_sq() == to)
+                .unwrap();
+            make_move(mv, &mut state).unwrap();
+            assert_eq!(
+                state.position.castling_permissions,
+                CastlingRights::from_fen(remaining).unwrap(),
+                "after {mv}"
+            );
+            unmake_move(mv, &mut state).unwrap();
+            assert_eq!(state, original, "undo {mv}");
+        }
+    }
+
+    #[test]
+    fn test_castling_rook_path() {
+        for (fen, allowed) in [
+            ("4k3/8/8/8/8/8/8/RN2K3 w Q - 0 1", false),
+            ("rn2k3/8/8/8/8/8/8/4K3 b q - 0 1", false),
+            // An attacked b-file square is safe for the rook to cross.
+            ("1r2k3/8/8/8/8/8/8/R3K3 w Q - 0 1", true),
+            ("r3k3/8/8/8/8/8/8/1R2K3 b q - 0 1", true),
+            ("3rk3/8/8/8/8/8/8/R3K3 w Q - 0 1", false),
+        ] {
+            let state = GameState::from_fen(fen).unwrap();
+            assert_eq!(state.position.legal_moves().any(|mv| mv.castle()), allowed, "{fen}");
         }
     }
 
