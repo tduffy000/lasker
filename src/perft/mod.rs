@@ -18,43 +18,35 @@ pub fn run_perft(state: &mut GameState, depth: u64) -> u64 {
         .legal_moves()
         .map(|mv| {
             let mut s = state.clone();
-            match make_move(mv, &mut s) {
-                Ok(()) => {}
-                Err(e) => {
-                    println!("error making move: {:?}", mv.to_string());
-                    e.print_msg()
-                }
-            };
-            let nodes: u64 = perft(&mut s, depth - 1);
+            s.reserve_search_history();
+            if let Err(e) = make_move(mv, &mut s) {
+                println!("error making move: {mv}");
+                e.print_msg();
+                return 0;
+            }
+            let nodes = perft(&mut s, depth - 1, true);
             println!("depth {depth}: {mv}: {nodes}");
             nodes
         })
         .fold(0, |acc, x| acc + x)
 }
 
-fn perft(state: &mut GameState, depth: u64) -> u64 {
+fn perft(state: &mut GameState, depth: u64, log_errors: bool) -> u64 {
     if depth == 0 {
         return 1;
     }
-    let mut nodes: u64 = 0;
+    let mut nodes = 0;
     for mv in state.position.legal_moves() {
-        match make_move(mv, state) {
-            Ok(()) => {}
-            Err(e) => {
-                println!("\n\rerror making move: {:?}", mv.to_string());
+        if let Err(e) = make_move(mv, state) {
+            if log_errors {
+                println!("error making move: {mv}");
                 println!("board: {:?}", state.position.board);
-                e.print_msg()
+                e.print_msg();
             }
-        };
-        nodes += perft(state, depth - 1);
-        match unmake_move(mv, state) {
-            Ok(()) => {}
-            Err(e) => {
-                println!("\n\rerror unmaking move: {:?}", mv.to_string());
-                println!("board: {:?}", state.position.board);
-                e.print_msg()
-            }
-        };
+            continue;
+        }
+        nodes += perft(state, depth - 1, log_errors);
+        unmake_move(mv, state).expect("perft must restore the parent before the next move");
     }
     nodes
 }
@@ -62,17 +54,8 @@ fn perft(state: &mut GameState, depth: u64) -> u64 {
 /// Run perft from the given state and return the node count (no logging).
 /// Useful for tests and divide-style debugging.
 pub fn perft_count(state: &mut GameState, depth: u64) -> u64 {
-    if depth == 0 {
-        return 1;
-    }
-    let mut nodes: u64 = 0;
-    for mv in state.position.legal_moves() {
-        if make_move(mv, state).is_ok() {
-            nodes += perft_count(state, depth - 1);
-            let _ = unmake_move(mv, state);
-        }
-    }
-    nodes
+    state.reserve_search_history();
+    perft(state, depth, false)
 }
 
 /// Run perft divide: return (move_uci, count) for each first move. Order matches legal_moves().
@@ -81,11 +64,12 @@ pub fn perft_divide(state: &mut GameState, depth: u64) -> Vec<(String, u64)> {
     if depth == 0 {
         return out;
     }
+    state.reserve_search_history();
     for mv in state.position.legal_moves() {
         if make_move(mv, state).is_ok() {
-            let nodes = perft_count(state, depth - 1);
+            let nodes = perft(state, depth - 1, false);
             out.push((mv.to_string(), nodes));
-            let _ = unmake_move(mv, state);
+            unmake_move(mv, state).expect("perft must restore the parent before the next move");
         }
     }
     out

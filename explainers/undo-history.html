@@ -1,0 +1,290 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Four ways to undo a move · Lasker</title>
+<style>
+:root{--paper:#faf9f4;--ink:#152e30;--quiet:#4d6465;--line:#cbd5ce;--teal:#00685c;--pale:#d8eee5;--rust:#a53a1f;--gold:#ffdc86;--blue:#285587;--slate:#55497e;--box:#fffefa}
+*{box-sizing:border-box}
+body{margin:0;background:var(--paper);color:var(--ink);font:16px/1.5 system-ui,sans-serif}
+main{max-width:1080px;margin:auto;padding:32px 32px 72px}
+h1,h2{font:normal clamp(32px,5vw,56px)/1.1 Georgia,serif;letter-spacing:-.035em;margin:10px 0 18px}
+h2{font-size:clamp(27px,4vw,39px)}
+h3,p{margin:6px 0 14px}h3{font-size:18px}
+section{border-top:1px solid var(--line);padding:30px 0;margin-top:12px}
+.kicker,small,.hint,figcaption{color:var(--quiet);font-size:14px}
+.kicker{text-transform:uppercase;letter-spacing:.14em;font-weight:700;font-size:12px;color:var(--teal)}
+.code,code,.num,.slot,.chip{font:14px/1.5 ui-monospace,Menlo,monospace;font-variant-numeric:tabular-nums}
+a{color:var(--teal);text-underline-offset:3px}
+nav,.row,.controls,.trail,.chips{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+nav{justify-content:space-between;margin-bottom:28px}nav a{font-size:14px}
+button,select{appearance:auto;font:inherit;color:var(--ink);background:var(--box);border:1px solid #a1b3ac;border-radius:7px;padding:7px 13px;cursor:pointer}
+button:disabled{opacity:.45;cursor:default}button:enabled:hover{border-color:var(--teal);box-shadow:0 1px 0 var(--teal)}
+button[aria-pressed=true],button.primary{background:var(--ink);color:white;border-color:var(--ink)}
+:focus-visible{outline:3px solid var(--blue);outline-offset:3px}
+figure{margin:14px 0}
+.frame{background:var(--box);border:1px solid var(--line);border-radius:12px;padding:20px}
+.controls{justify-content:space-between}
+.trail{justify-content:center;gap:0;flex-wrap:nowrap;margin:18px 0 10px}
+.node{display:grid;justify-items:center;gap:5px;min-width:48px}
+.node button,.live{display:grid;place-items:center;border-radius:50%;padding:0;width:48px;height:48px;font:bold 21px Georgia;background:#e9eee9;border:2px solid transparent}
+.node button[aria-pressed=true],.target{background:var(--gold);color:var(--ink);border-color:#95660c}
+.live{color:white;background:var(--teal)}
+.edge{flex:1;max-width:110px;text-align:center;position:relative;top:-12px;border-bottom:2px solid #8aa29a;line-height:2;font-weight:600;font-size:14px}
+.edge:after{content:"";position:absolute;right:0;bottom:-5px;border-left:7px solid #8aa29a;border-block:4px solid transparent}
+.center{text-align:center}
+.caption{min-height:24px;text-align:center;color:var(--teal);font-weight:600}
+.keys{font-size:13px;justify-content:center;margin:14px 0 4px;gap:18px}
+.swatch{display:inline-block;width:12px;height:12px;vertical-align:middle;border-radius:3px;margin-right:5px}
+.layouts{margin-top:18px}
+.layout{display:grid;grid-template-columns:160px 1fr 255px;align-items:center;gap:22px;padding:18px 0;border-top:1px solid var(--line)}
+.layout b,.layout small{display:block}
+.layout code{font-weight:bold;overflow-wrap:anywhere}
+.cells{display:grid;grid-template-columns:repeat(6,1fr);gap:5px}
+.slot{position:relative;height:44px;display:grid;place-items:center;color:var(--ink);background:#e0e9e4;border:1px solid #b1c3ba;border-radius:5px;font-size:17px;font-weight:bold}
+.slot.free{background:transparent;border:1px dashed #b2c0b9;color:var(--quiet);font-weight:400}
+.slot.target{background:var(--gold);border:2px solid #92620d}
+.slot.next{outline:2px solid var(--teal);outline-offset:-2px}
+.idx{text-align:center;font:12px/1.8 ui-monospace,Menlo,monospace;color:var(--quiet)}
+.next+.idx{color:var(--teal);font-weight:bold}
+.frames .slot{border-radius:10px 2px 2px 10px;box-shadow:-3px 3px #becdc5}
+.frames{gap:10px}
+.frames .slot.free{box-shadow:none;border:none}
+.blocked{color:var(--rust)}
+.duo{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+.chips{flex-wrap:nowrap;gap:5px;margin:14px 0}
+.chip{flex:1;text-align:center;font-size:16px;line-height:2.3;border:1px solid var(--line);background:#edf1ed;border-radius:5px}
+.chip.target{background:var(--gold);border-color:#95660c}
+.chip.livechip{background:var(--teal);color:white}
+.calc{display:flex;gap:12px;align-items:center;justify-content:space-between;font-size:14px}
+.calc strong{font-size:19px}
+.chartrow{display:grid;grid-template-columns:155px 1fr 80px;gap:14px;align-items:center;padding:10px 0}
+.track{background:#e9ede7;height:23px;border-radius:3px;overflow:hidden}
+.bar{height:100%;background:var(--teal);border-radius:3px}
+.num{text-align:right;font-weight:bold}
+.legend{display:flex;justify-content:space-between;color:var(--quiet);font-size:12px;margin:0 94px 0 169px}
+table{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums;font-size:15px}
+th,td{padding:10px 8px;text-align:right;border-bottom:1px solid var(--line)}
+td:first-child,th:first-child{text-align:left;padding-left:0}
+th{color:var(--quiet);font-size:13px}
+td:last-child{padding-right:0}
+.ticks{margin:18px 0 6px;display:flex;height:34px;border-radius:5px;overflow:hidden;background:#e2e9e3}
+.ticks div{height:100%}
+.grid2{display:grid;grid-template-columns:145px 1fr;gap:10px;margin-top:20px;align-items:center}
+.cost{display:grid;grid-template-columns:repeat(2,1fr);gap:12px;margin:16px 0}
+.cost>div{padding:14px;border-left:3px solid var(--teal);background:var(--box)}
+.cost b,.cost small{display:block}
+.ribbon{display:flex;align-items:center;gap:6px;font-size:14px;margin:10px 0;font-variant-numeric:tabular-nums}
+.ribbon span{padding:6px 10px;background:var(--pale);border-radius:4px}
+.ribbon span.warn{color:var(--rust);background:#f8e2dc}
+input{accent-color:var(--teal);width:100%;max-width:360px}
+.good{color:var(--teal);font-weight:bold}
+details{margin:14px 0}summary{cursor:pointer;color:var(--teal);font-weight:600}
+pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#e7ede7;padding:12px}
+@media(max-width:860px){.layout{grid-template-columns:130px 1fr;gap:8px 16px}.layout>div:last-child{grid-column:2}.duo{grid-template-columns:1fr}.layout>div:last-child small{display:inline;margin-left:8px}}
+@media(max-width:570px){main{padding:18px 14px}nav{margin-bottom:18px}.layout{display:block}.cells{margin:10px 0}.frame{padding:13px}.chartrow{grid-template-columns:96px 1fr 66px;gap:6px;font-size:14px}.legend{margin:0 72px 0 102px}.node,.node button,.live{min-width:32px;width:32px}.node button,.live{height:32px;font-size:17px}.node small,.edge{font-size:11px}.cost{grid-template-columns:1fr}.num{font-size:13px}td,th{font-size:12px;padding:8px 3px}button,select{font-size:14px;padding:7px 9px}.controls{gap:6px}.keys{gap:8px;font-size:12px}.chip{font-size:13px}.calc{flex-wrap:wrap}.row{gap:6px}}
+@media print{*{print-color-adjust:exact;-webkit-print-color-adjust:exact}body{background:white}main{padding:0}nav,.hideprint,input{display:none}section{break-before:page;border:0;padding:0}figure,.layout,.cost,table{break-inside:avoid}.layout{grid-template-columns:118px 1fr 200px;gap:12px}.layout>div:last-child{grid-column:auto}.layout>div:last-child small{display:block;margin:0}h1{font-size:36px}.frame{padding:12px}}
+</style>
+</head>
+<body>
+<main>
+<nav><span class="kicker">Lasker / Game state</span><div class="row"><a href="#keys">Key access</a><a href="#timing">Timing</a><a href="#limits">Capacity</a><a href="#stack">Stack</a></div></nav>
+<h1>Four ways to undo a move</h1>
+<p>Each move saves the position it leaves. The live position sits outside history.</p>
+<noscript>This interactive document needs JavaScript enabled in a browser.</noscript>
+<figure class="frame">
+<div class="controls">
+<div class="row hideprint"><button id="back">← Undo</button><button id="forward" class="primary">Make →</button></div>
+<label>Black’s last reply <select id="reply"><option>Ng8</option><option>d5</option></select></label>
+</div>
+<div id="trail" class="trail"></div>
+<div class="caption" id="caption" aria-live="polite"></div>
+<div class="row keys"><span><i class="swatch" style="background:var(--gold)"></i>Select a past key</span><span><i class="swatch" style="background:var(--teal)"></i>Live key</span><span>Letters stand for keys</span></div>
+</figure>
+<div id="layouts" class="layouts" aria-live="polite"></div>
+<p class="hint">Six slots for illustration. The ring starts at slot 4. Its next write wraps from 5 to 0. The gold frame on the caller row shows where the record lives, even when the child cannot read it.</p>
+<section id="keys">
+<div class="kicker">01 / Finding an earlier key</div>
+<h2>What would the caller have to pass?</h2>
+<p>At the end of <b>1. Nf3 Nf6 2. Ng1 Ng8</b>, compare the live key with the key four plies back.</p>
+<div class="duo">
+<figure class="frame">
+<h3>Pass the newest link</h3>
+<div class="chips" aria-label="The child receives D, then follows links through C and B to A">
+<span class="chip livechip">now</span>→<span class="chip">D</span>→<span class="chip">C</span>→<span class="chip">B</span>→<span class="chip target">A</span>
+</div>
+<div class="calc"><code>D.prev.prev.prev</code><strong>3 hops</strong></div>
+<figcaption>Each active record borrows its predecessor. A lookup <i>k</i> plies back follows <i>k − 1</i> links from the newest record.</figcaption>
+</figure>
+<figure class="frame">
+<h3>Pass a separate key slice</h3>
+<div class="chips" aria-label="Keys A B C D stored alongside the frame records">
+<span class="chip target">A</span><span class="chip">B</span><span class="chip">C</span><span class="chip">D</span>
+</div>
+<div class="calc"><code>keys[4 − 4]</code><strong>1 read</strong></div>
+<figcaption>Append and remove a key with each move. Duplicating 255 keys costs 255 × 8 = 2,040 bytes of payload.</figcaption>
+</figure>
+</div>
+<figure class="frame">
+<div class="controls"><b>Scan earlier positions with the same side to move</b><span class="kicker">4 plies of history</span></div>
+<div class="chips"><span class="chip target">A · 4 back</span><span class="chip">B · skip</span><span class="chip target">C · 2 back</span><span class="chip">D · skip</span><span class="chip livechip">A · now</span></div>
+<div class="calc"><code>A ≠ C &nbsp; → &nbsp; A = A</code><b>One earlier match</b></div>
+<figcaption>Two occurrences so far. An indexed lookup takes constant work. A full scan of h retained plies can still compare ⌊h / 2⌋ keys. These are operation counts. The timing test excludes lookups.</figcaption>
+</figure>
+<p class="hint">Both caller extensions need extra plumbing. With a Vec or array, pass the active slice and index from the end. With a ring, expose a checked <code>back(k)</code> method that hides wraparound. Only retained keys can be queried.</p>
+</section>
+<section id="timing">
+<div class="kicker">02 / Measured time</div>
+<h2>One save and one restore</h2>
+<figure class="frame">
+<div class="controls"><b>Median nanoseconds per pair</b><div class="row" id="depths" aria-label="Choose benchmark depth"></div></div>
+<div id="bars" aria-live="polite"></div>
+<div class="legend"><span>0</span><span>2</span><span>4</span><span>6</span><span>8 ns</span></div>
+<figcaption id="delta"></figcaption>
+</figure>
+<h3>One complete 255-ply descent and unwind</h3>
+<table>
+<thead><tr><th>History</th><th>Median</th><th>Highest p99</th><th>Slowest path</th></tr></thead>
+<tbody id="paths"></tbody>
+</table>
+<p class="hint">Each path includes 255 saves, 255 restores and recursion. The slowest path includes any scheduling delay. It cannot establish a worst-case time bound.</p>
+<details><summary>Show the batch timings and how to reproduce them</summary>
+<table><thead><tr><th id="batchlabel">Batch means</th><th>Median</th><th>Highest p99</th><th>Slowest batch</th></tr></thead><tbody id="batch"></tbody></table>
+<p class="hint">Apple Silicon macOS · rustc 1.93.0 · release build · five runs · 30 warmup rounds and 501 samples per case per run · rotated order. Columns give the median of run medians, highest run p99 and largest observation.</p>
+<p class="hint">Each batch averages ⌊8192 / depth⌋ paths. Individual full paths use a separate timer pass. The harness checks restoration before timing and excludes move generation, board changes, hashing, history reads for repetition and setup.</p>
+<pre>cargo run --locked --release --example undo_history</pre>
+<a href="../examples/undo_history.rs">Benchmark source</a>
+</details>
+</section>
+<section id="limits">
+<div class="kicker">03 / At capacity</div>
+<h2>Which record can we afford to lose?</h2>
+<figure class="frame">
+<div class="controls"><label for="past">Keep <b id="pastcount">100</b> plies before the root</label><input id="past" type="range" min="0" max="150" value="100"></div>
+<div class="ticks" id="space"></div>
+<div class="row keys"><span><i class="swatch" style="background:var(--blue)"></i>Earlier game</span><span><i class="swatch" style="background:var(--teal)"></i>Search within 256 slots</span><span><i class="swatch" style="background:var(--rust)"></i>Shortfall</span></div>
+<p class="caption" id="sum" aria-live="polite"></p>
+<figcaption>At 255 plies, each protected pre-root record needs its own slot too. The slider assumes every earlier record stays protected throughout the search.</figcaption>
+</figure>
+<div class="cost">
+<div><b>Caller · one more frame</b><div class="ribbon"><span>frame</span>→<span>frame</span>→<span>+ 16 B</span></div><small>Constant work per record. Exhausting the thread stack can abort the process. Keep played history elsewhere.</small></div>
+<div><b>Vec · grow when full</b><div class="ribbon"><span>256 / 256</span>→<span class="warn">grow</span>→<span>257 saved</span></div><small>A growth can move all 256 records. A push is constant time amortized, linear in record count if relocation is needed.</small></div>
+<div><b>Fixed array · check the bound</b><div class="ribbon"><span>256 / 256</span>→<span class="warn">stop</span></div><small>Constant work. Reserve a prefix for game history or pass it separately. Reusing the last slot requires an undo.</small></div>
+<div><b>Ring · check the oldest slot</b><div class="ribbon"><span>expired</span>→<span>reuse</span><span class="warn">protected → stop</span></div><small>Constant work. Wrapping changes the index. Only expiring an old record or undoing a move frees space.</small></div>
+</div>
+<h3>One push attempt at the boundary</h3>
+<table><thead><tr><th>Storage</th><th>Last slot</th><th>Already full</th><th>Outcome when full</th></tr></thead>
+<tbody><tr><td>Vec</td><td>1.31 ns</td><td>115.89 ns</td><td>Saved after growth</td></tr>
+<tr><td>Array</td><td>1.31 ns</td><td>0.66 ns</td><td class="blocked">Rejected</td></tr>
+<tr><td>Ring</td><td>1.95 ns</td><td>1.30 ns</td><td class="blocked">Rejected</td></tr></tbody></table>
+<p class="hint">Median of batch means over 64 separately prepared containers. The last ring slot wraps the cursor to zero. A rejected push saves nothing. The caller has no container to fill.</p>
+</section>
+<section id="stack">
+<div class="kicker">04 / Stack pressure</div>
+<h2>What stays live during recursion?</h2>
+<figure class="frame">
+<div class="controls"><b>255 active plies</b><small>Payload only · proportional lengths</small></div>
+<div class="chartrow"><span>Move lists</span><div class="track"><div class="bar" style="background:var(--blue);width:100%"></div></div><span class="num">521,220 B</span></div>
+<div class="chartrow"><span>Caller records</span><div class="track"><div class="bar" style="width:0.78278%"></div></div><span class="num">4,080 B</span></div>
+<figcaption>Each <a href="../src/play/move/mod.rs#L320">MoveList</a> holds room for 255 moves and occupies 2,044 bytes. Each undo record occupies 16 bytes. <a href="../src/perft/mod.rs#L34">Perft</a> keeps its move iterator across the child call.</figcaption>
+</figure>
+<table><thead><tr><th>History</th><th>Recursive frames</th><th>Worker stack</th><th>Heap</th></tr></thead>
+<tbody><tr><td>Caller</td><td>255 × 16 B</td><td>—</td><td>—</td></tr><tr><td>Vec</td><td>—</td><td>—</td><td>256 × 16 B</td></tr><tr><td>Array</td><td>—</td><td>256 × 16 B</td><td>—</td></tr><tr><td>Ring</td><td>—</td><td>256 × 16 B</td><td>—</td></tr></tbody></table>
+<p class="hint">Undo payload in this test. The array and ring each live once on the worker stack. The Vec reserves space on the heap. The caller holds one logical record per frame. Counters, pointers, compiler spills and padding can change actual stack use.</p>
+<figure class="frame">
+<b>Requested stack per worker · all four layouts</b>
+<div class="chips"><span class="chip">16 KiB</span><span class="chip">32 KiB</span><span class="chip">64 KiB</span></div>
+<div class="calc"><span>Undo only</span><b class="good">✓ All passed</b></div>
+<div class="chips"><span class="chip" style="background:#f8e2dc;color:var(--rust)">512 KiB ×</span><span class="chip" style="background:var(--pale)">544 KiB ✓</span><span class="chip" style="background:var(--pale)">640 KiB ✓</span></div>
+<div class="calc"><span>+ 2,044 bytes per frame</span><b class="blocked">Overflow at 512 KiB</b></div>
+</figure>
+<p class="hint">The stress test holds a byte buffer the size of one move list per frame. Operating systems can round stack requests up. The real engine may use additional space. Run <code>cargo run --locked --release --example undo_history -- --stack</code> to include deliberate overflows in disposable child processes.</p>
+</section>
+<footer class="hint"><a href="../specs/game-state/2026-12-move-history.md">Move history decision</a> · <a href="../examples/undo_history.rs">Four-way benchmark</a> · <a href="undo-history-timing.md">Original three-way measurements</a></footer>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+const names = ['Caller','Reserved Vec','Fixed array','Ring'];
+const colors = ['#00685c','#285587','#55497e','#a53a1f'];
+let depth = 4, target = 0;
+function draw() {
+  const reply = $('reply').value;
+  const keys = ['A','B','C','D', reply === 'Ng8' ? 'A' : 'E'];
+  const moves = ['Nf3','Nf6','Ng1',reply];
+  const k = depth-target;
+  $('back').disabled = depth === 0;
+  $('forward').disabled = depth === 4;
+  $('forward').textContent = depth === 4 ? 'Line complete' : 'Make ' + moves[depth] + ' →';
+  $('trail').innerHTML = keys.slice(0,depth+1).map((key,i) => {
+    const button = '<button aria-label="Look up key '+key+' at ply '+i+'" aria-pressed="'+(i===target)+'" data-ply="'+i+'">'+key+'</button>';
+    return (i ? '<span class="edge">'+moves[i-1]+'</span>' : '')+
+      '<div class="node">'+(i===depth ? '<span class="live">'+key+'</span>' : button)+'<small>'+(i===depth?'now':'ply '+i)+'</small></div>';
+  }).join('');
+  $('caption').textContent = depth ? k+' '+(k===1?'ply':'plies')+' back  ·  '+keys[target]+(keys[target]===keys[depth]?' = ':' ≠ ')+keys[depth]+
+    (depth===4 && reply==='d5' ? '  ·  d5 also saved D' : '') : 'Root position  ·  history is empty';
+  const next = (4+depth)%6;
+  const formulas = [
+    ['No direct index', 'Each parent holds its own undo.'],
+    ['vec['+depth+' − '+k+'].key', 'Read slot '+target+' in the heap buffer.'],
+    ['slots['+depth+' − '+k+'].key', 'Read slot '+target+' in the worker array.'],
+    ['('+next+' + 6 − '+k+') % 6 = '+((target+4)%6), 'Read slots['+((target+4)%6)+'].key after wrapping.']
+  ];
+  const locations = ['Local to each call','One heap buffer','One worker array','One circular buffer'];
+  $('layouts').innerHTML = names.map((name,i) => {
+    let cells = '';
+    for (let s=0; s<6; s++) {
+      const p = i===3 ? (s+2)%6 : s;
+      const active = p<depth;
+      const write = p===depth && i!==0;
+      const kind = (active ? (p===target?' target':''):' free')+(write?' next':'');
+      const idx = i===0 ? (active?moves[p]:'') : (write?'next ':'')+s;
+      cells += '<div><div class="slot'+kind+'">'+(active?keys[p]:i===0?'':'·')+'</div><div class="idx">'+idx+'</div></div>';
+    }
+    return '<div class="layout"><div><b style="color:'+colors[i]+'">'+name+'</b><small>'+locations[i]+'</small></div>'+
+      '<div class="cells '+(i===0?'frames':'')+'">'+cells+'</div><div><code class="'+(i===0?'blocked':'')+'">'+
+      (depth?formulas[i][0]:'Empty')+'</code><small>'+(depth?formulas[i][1]:'Make Nf3 to save A.')+'</small></div></div>';
+  }).join('');
+}
+$('trail').onclick = event => {
+  const b = event.target.closest('button');
+  if (!b) return;
+  target = Number(b.dataset.ply);
+  draw();
+  $('trail').querySelector('[aria-pressed=true]').focus({preventScroll:true});
+};
+$('back').onclick = () => {depth--;target=Math.max(0,Math.min(target,depth-1));draw()};
+$('forward').onclick = () => {depth++;draw()};
+$('reply').onchange = draw;
+const times = {
+  6:[[.67,.99,4.69],[1.95,2.86,6.43],[2.4,4.45,9.02],[4.3,5.36,6.73]],
+  64:[[4.99,6.61,7.71],[5.62,8.71,12.15],[6.07,8.59,10.03],[6.58,9.29,10.54]],
+  255:[[5.01,6.84,8.58],[5.67,7.58,11.12],[6.34,8.2,82.38],[6.84,8.78,9.49]]
+};
+function rows(data,digits) {
+  return data.map((row,i)=>'<tr><td style="color:'+colors[i]+'">'+names[i]+'</td>'+row.map(n=>'<td>'+n.toFixed(digits)+' ns</td>').join('')+'</tr>').join('');
+}
+$('paths').innerHTML = rows([[1250,1792,7500],[1458,2042,2750],[1625,2250,2333],[1750,2458,7708]],0);
+function chart(d) {
+  for (const button of $('depths').children) button.setAttribute('aria-pressed', Number(button.value)===d);
+  $('bars').innerHTML = times[d].map(([t],i)=>'<div class="chartrow"><span>'+names[i]+'</span><div class="track"><div class="bar" style="width:'+t/8*100+'%;background:'+colors[i]+'"></div></div><span class="num">'+t.toFixed(2)+' ns</span></div>').join('');
+  $('delta').textContent = 'At '+d+' plies the fastest indexed option was the reserved Vec, '+(times[d][1][0]-times[d][0][0]).toFixed(2)+' ns per pair behind the caller.';
+  $('batchlabel').textContent = 'Depth '+d;
+  $('batch').innerHTML = rows(times[d],2);
+}
+for (const d of [6,64,255]) {
+  const button = document.createElement('button');
+  button.value=d; button.textContent=d+' plies';button.onclick=()=>chart(d);
+  $('depths').append(button);
+}
+function capacity() {
+  const past = Number($('past').value), total = past+255, gap = Math.max(0,total-256);
+  $('pastcount').textContent = past;
+  $('space').innerHTML = [[past,'var(--blue)'],[255-gap,'var(--teal)'],[gap,'var(--rust)']].map(([n,c])=>'<div style="background:'+c+';width:'+100*n/Math.max(256,total)+'%"></div>').join('');
+  $('sum').textContent = past+' + 255 = '+total+' records  ·  '+(total*16).toLocaleString('en-US')+' B  ·  '+(gap?gap+' short':(256-total)+' spare');
+}
+$('past').oninput=capacity;
+draw();chart(255);capacity();
+</script>
+</body>
+</html>

@@ -11,9 +11,7 @@ pub struct Position {
     pub board: Board,
     pub side_to_move: Color,
     pub en_passant: Option<Square>,
-    pub en_passant_history: Vec<Option<Square>>,
     pub castling_permissions: CastlingRights, // bits = [ wK, wQ, bK, bQ ]
-    pub castling_perms_history: Vec<CastlingRights>,
 }
 
 impl Default for Position {
@@ -22,9 +20,7 @@ impl Default for Position {
             board: Board::default(),
             side_to_move: Color::White,
             en_passant: None,
-            en_passant_history: vec![],
             castling_permissions: CastlingRights::all(),
-            castling_perms_history: vec![],
         }
     }
 }

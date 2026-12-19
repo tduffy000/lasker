@@ -1,10 +1,11 @@
 pub(in crate::play) mod bitboard;
+mod display;
 
-use std::{convert::TryFrom, fmt};
+use std::convert::TryFrom;
 
 use crate::play::{
     board::bitboard::Bitboard,
-    constants::{BLACK_PIECES, DIRECTIONS, FILES, RANKS, SQUARES, WHITE_PIECES},
+    constants::{BLACK_PIECES, DIRECTIONS, SQUARES, WHITE_PIECES},
     error::{FENParsingError, MoveError, MoveErrorType},
     types::{Color, Piece, Rank, Square},
     utils::{self, set_bits},
@@ -343,51 +344,6 @@ impl Default for Board {
     }
 }
 
-impl fmt::Debug for Board {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let line_br = "\n  +---+---+---+---+---+---+---+---+\n";
-        f.write_str(line_br)?;
-        for rank in RANKS.iter().rev() {
-            f.write_str(format!("{} ", *rank as usize).as_str())?;
-            for &file in FILES.iter() {
-                let sq: Bitboard = Square::new(file, *rank).into();
-                let s = if (self.white_bishops & sq).0 != 0x0 {
-                    "| B "
-                } else if (self.white_king & sq).0 != 0x0 {
-                    "| K "
-                } else if (self.white_knights & sq).0 != 0x0 {
-                    "| N "
-                } else if (self.white_queens & sq).0 != 0x0 {
-                    "| Q "
-                } else if (self.white_rooks & sq).0 != 0x0 {
-                    "| R "
-                } else if (self.white_pawns & sq).0 != 0x0 {
-                    "| P "
-                } else if (self.black_king & sq).0 != 0x0 {
-                    "| k "
-                } else if (self.black_knights & sq).0 != 0x0 {
-                    "| n "
-                } else if (self.black_bishops & sq).0 != 0x0 {
-                    "| b "
-                } else if (self.black_pawns & sq).0 != 0x0 {
-                    "| p "
-                } else if (self.black_queens & sq).0 != 0x0 {
-                    "| q "
-                } else if (self.black_rooks & sq).0 != 0x0 {
-                    "| r "
-                } else {
-                    "|   "
-                };
-                f.write_str(s)?;
-            }
-            f.write_str("|\n")?;
-            f.write_str(line_br)?;
-        }
-        f.write_str("    a   b   c   d   e   f   g   h  \n")?;
-        Ok(())
-    }
-}
-
 #[cfg(test)]
 mod tests {
 
@@ -395,40 +351,21 @@ mod tests {
 
     use super::*;
 
-    fn rm_whitespace(s: impl ToString) -> String {
-        let mut out = s.to_string();
-        out.retain(|c| !c.is_whitespace());
-        out
-    }
-
     #[test]
     fn test_default_board() {
-        let default_board_fmt = rm_whitespace(
-            "
-        +---+---+---+---+---+---+---+---+        
-      8 | r | n | b | q | k | b | n | r |
-        +---+---+---+---+---+---+---+---+
-      7 | p | p | p | p | p | p | p | p |
-        +---+---+---+---+---+---+---+---+
-      6 |   |   |   |   |   |   |   |   |
-        +---+---+---+---+---+---+---+---+
-      5 |   |   |   |   |   |   |   |   |
-        +---+---+---+---+---+---+---+---+
-      4 |   |   |   |   |   |   |   |   |
-        +---+---+---+---+---+---+---+---+
-      3 |   |   |   |   |   |   |   |   |
-        +---+---+---+---+---+---+---+---+
-      2 | P | P | P | P | P | P | P | P |
-        +---+---+---+---+---+---+---+---+
-      1 | R | N | B | Q | K | B | N | R |
-        +---+---+---+---+---+---+---+---+
-          a   b   c   d   e   f   g   h      
-      ",
-        );
-        assert_eq!(
-            rm_whitespace(format!("{:?}", Board::default())),
-            default_board_fmt
-        );
+        let expected = "
+8  ♜ ♞ ♝ ♛ ♚ ♝ ♞ ♜
+7  ♟ ♟ ♟ ♟ ♟ ♟ ♟ ♟
+6  · · · · · · · ·
+5  · · · · · · · ·
+4  · · · · · · · ·
+3  · · · · · · · ·
+2  ♙ ♙ ♙ ♙ ♙ ♙ ♙ ♙
+1  ♖ ♘ ♗ ♕ ♔ ♗ ♘ ♖
+
+   a b c d e f g h
+";
+        assert_eq!(format!("{:?}", Board::default()), expected);
     }
 
     #[test]

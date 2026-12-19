@@ -8,7 +8,7 @@ use crate::play::{
 use super::{
     error::{MoveError, MoveErrorType},
     types::{CastlingRight, CastlingRights, Color, Direction, File, PieceType},
-    GameState,
+    GameState, UndoState,
 };
 
 fn castling_rook_squares(mv: Move) -> Result<(Square, Square), MoveError> {
@@ -48,6 +48,13 @@ pub fn make_move(mv: Move, state: &mut GameState) -> Result<(), MoveError> {
         )));
     }
 
+    let undo = UndoState {
+        en_passant: state.position.en_passant,
+        castling_permissions: state.position.castling_permissions,
+        fifty_move_counter: state.fifty_move_counter,
+        position_key: state.position_key,
+    };
+
     if mv.captured().is_some() & !mv.en_passant() {
         state.position.board.remove_piece(mv.to_sq())?;
     } else if mv.captured().is_some() & mv.en_passant() {
@@ -71,8 +78,10 @@ pub fn make_move(mv: Move, state: &mut GameState) -> Result<(), MoveError> {
     }
     state.position.board.move_piece(mv.from_sq(), mv.to_sq())?;
 
-    // Save en_passant before we change it (so unmake can restore it).
-    state.position.en_passant_history.push(state.position.en_passant);
+    if let Some(piece) = mv.promoted() {
+        state.position.board.remove_piece(mv.to_sq())?;
+        state.position.board.add_piece(piece, mv.to_sq())?;
+    }
 
     if mv.pawn_start() {
         // en_passant = square passed over (one step from to_sq toward from_sq). g2->g4: passed = g3 = to_sq+South. g7->g5: passed = g6 = to_sq+North.
@@ -89,12 +98,6 @@ pub fn make_move(mv: Move, state: &mut GameState) -> Result<(), MoveError> {
 
     // TODO: pos key
 
-    if let Some(piece) = mv.promoted() {
-        state.position.board.remove_piece(mv.to_sq())?;
-        state.position.board.add_piece(piece, mv.to_sq())?;
-    }
-
-    state.fifty_move_counter_hist.push(state.fifty_move_counter);
     if mv.captured().is_some() || piece_on_from.piece_type() == PieceType::Pawn {
         state.fifty_move_counter = 0;
     } else {
@@ -104,18 +107,23 @@ pub fn make_move(mv: Move, state: &mut GameState) -> Result<(), MoveError> {
     state.ply += 1;
     state.position.flip_side();
     let rights = &mut state.position.castling_permissions;
-    state.position.castling_perms_history.push(*rights);
     revoke_castling_rights(rights, piece_on_from, mv.from_sq());
     if let Some(captured) = mv.captured() {
         revoke_castling_rights(rights, captured, mv.to_sq());
     }
 
+    state.history.push(undo);
     Ok(())
 }
 
-///
-///
+/// The caller must supply the most recent successfully made move.
 pub fn unmake_move(mv: Move, state: &mut GameState) -> Result<(), MoveError> {
+    let undo = state.history.last().ok_or_else(|| {
+        MoveError::new(MoveErrorType::InsufficientHistory(
+            "move history".to_string(),
+        ))
+    })?;
+
     // For en passant, restore the captured pawn first (to the empty capture square),
     // then move the capturing pawn back. Otherwise move_piece(to_sq, from_sq) can
     // hit "square already taken" when from_sq is still occupied by a friendly pawn
@@ -157,26 +165,11 @@ pub fn unmake_move(mv: Move, state: &mut GameState) -> Result<(), MoveError> {
     state.ply -= 1;
     state.position.flip_side();
 
-    state.fifty_move_counter = state.fifty_move_counter_hist.pop().ok_or(MoveError::new(
-        MoveErrorType::InsufficientHistory("fifty_move_counter".to_string()),
-    ))?;
-
-    state.position.en_passant = state
-        .position
-        .en_passant_history
-        .pop()
-        .ok_or(MoveError::new(MoveErrorType::InsufficientHistory(
-            "en_passant".to_string(),
-        )))?;
-
-    state.position.castling_permissions =
-        state
-            .position
-            .castling_perms_history
-            .pop()
-            .ok_or(MoveError::new(MoveErrorType::InsufficientHistory(
-                "castling_permissions".to_string(),
-            )))?;
+    state.position.en_passant = undo.en_passant;
+    state.position.castling_permissions = undo.castling_permissions;
+    state.fifty_move_counter = undo.fifty_move_counter;
+    state.position_key = undo.position_key;
+    state.history.pop();
 
     Ok(())
 }
@@ -570,15 +563,90 @@ mod tests {
 
     #[test]
     fn test_make_unmake_pawn_push_after_knight_move() {
-        // Start with a nonzero clock and a previous move on the history stacks.
+        let mut state = GameState::default();
+        state.position_key = 11;
+        let root = state.clone();
+        let knight = Move::new(Square::G1, Square::F3, None, None, false, false, false);
+        make_move(knight, &mut state).unwrap();
+        assert_eq!(state.history.len(), 1);
+        assert_eq!(state.fifty_move_counter, 1);
+
+        // Stand in for incremental hashing so each ply has a distinct key.
+        state.position_key = 22;
+        let parent = state.clone();
+        let push = Move::new(Square::D7, Square::D5, None, None, false, true, false);
+        make_move(push, &mut state).unwrap();
+        assert_eq!(state.history.len(), 2);
+        assert_eq!(state.fifty_move_counter, 0);
+        assert_eq!(state.position.en_passant, Some(Square::D6));
+        state.position_key = 33;
+        unmake_move(push, &mut state).unwrap();
+        assert_eq!(state, parent);
+
+        let reply = Move::new(Square::G8, Square::F6, None, None, false, false, false);
+        make_move(reply, &mut state).unwrap();
+        assert_eq!(state.history.len(), 2);
+        assert_eq!(state.fifty_move_counter, 2);
+        assert_eq!(state.position.en_passant, None);
+        state.position_key = 44;
+        unmake_move(reply, &mut state).unwrap();
+        assert_eq!(state, parent);
+        unmake_move(knight, &mut state).unwrap();
+        assert_eq!(state, root);
+    }
+
+    #[test]
+    fn empty_history_rejects_undo_before_moving_pieces() {
+        let mut state = GameState::default();
+        let root = state.clone();
+        // The board alone would allow the knight to move from g1 to f3.
+        let mv = Move::new(Square::F3, Square::G1, None, None, false, false, false);
+        assert!(unmake_move(mv, &mut state).is_err());
+        assert_eq!(state, root);
+    }
+
+    #[test]
+    fn board_errors_preserve_the_existing_undo_record() {
         let mut state = GameState::default();
         let knight = Move::new(Square::G1, Square::F3, None, None, false, false, false);
         make_move(knight, &mut state).unwrap();
-        assert_eq!(state.fifty_move_counter, 1);
+        let parent = state.clone();
+        let blocked = Move::new(Square::G8, Square::E7, None, None, false, false, false);
+        assert!(make_move(blocked, &mut state).is_err());
+        assert_eq!(state, parent);
 
-        let original = state.clone();
+        // Force the reverse board move to fail, then retry with the square free.
+        state
+            .position
+            .board
+            .add_piece(Piece::WhiteRook, Square::G1)
+            .unwrap();
+        assert!(unmake_move(knight, &mut state).is_err());
+        assert_eq!(state.history, parent.history);
+        state.position.board.remove_piece(Square::G1).unwrap();
+        unmake_move(knight, &mut state).unwrap();
+        assert_eq!(state, GameState::default());
+    }
+
+    #[test]
+    fn history_survives_worker_reservation_and_growth() {
+        // Force growth on the second ply without playing a 256-move line.
+        let mut state = GameState::default();
+        assert!(state.history.capacity() >= 255);
+        state.history = Vec::with_capacity(1);
+        let knight = Move::new(Square::G1, Square::F3, None, None, false, false, false);
+        make_move(knight, &mut state).unwrap();
+
+        let mut worker = state.clone();
+        worker.reserve_search_history();
+        assert!(worker.history.capacity() >= worker.history.len() + 255);
+        assert_eq!(worker, state);
+
         let push = Move::new(Square::D7, Square::D5, None, None, false, true, false);
-        assert_round_trip(&mut state, &original, push);
+        assert_round_trip(&mut state, &worker, push);
+        assert!(state.history.capacity() > 1);
+        unmake_move(knight, &mut state).unwrap();
+        assert_eq!(state, GameState::default());
     }
 
     #[test]

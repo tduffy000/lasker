@@ -14,14 +14,23 @@ use error::FENParsingError;
 
 use self::position::Position;
 
+const SEARCH_HISTORY_RESERVE: usize = 255;
+
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+struct UndoState {
+    en_passant: Option<types::Square>,
+    castling_permissions: types::CastlingRights,
+    fifty_move_counter: u8,
+    position_key: u64,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct GameState {
     pub position: Position,
     pub fifty_move_counter: u8,
-    pub fifty_move_counter_hist: Vec<u8>,
     pub ply: u8,
-    pub history_ply: u8,
     pub position_key: u64,
+    history: Vec<UndoState>,
 }
 
 impl Default for GameState {
@@ -29,15 +38,19 @@ impl Default for GameState {
         Self {
             position: Position::default(),
             fifty_move_counter: 0,
-            fifty_move_counter_hist: vec![],
             ply: 0,
-            history_ply: 0,
             position_key: Default::default(),
+            history: Vec::with_capacity(SEARCH_HISTORY_RESERVE),
         }
     }
 }
 
 impl GameState {
+    
+    pub fn reserve_search_history(&mut self) {
+        self.history.reserve(SEARCH_HISTORY_RESERVE);
+    }
+
     pub fn print_board(&self) {
         print!("{:?}", self.position.board)
     }

@@ -204,6 +204,24 @@ pub enum PieceType {
 }
 
 impl Piece {
+    /// Board display only. FEN and UCI use the ASCII piece letters.
+    pub(super) fn symbol(self) -> char {
+        match self {
+            Self::WhitePawn => '♙',
+            Self::WhiteKnight => '♘',
+            Self::WhiteBishop => '♗',
+            Self::WhiteRook => '♖',
+            Self::WhiteQueen => '♕',
+            Self::WhiteKing => '♔',
+            Self::BlackPawn => '♟',
+            Self::BlackKnight => '♞',
+            Self::BlackBishop => '♝',
+            Self::BlackRook => '♜',
+            Self::BlackQueen => '♛',
+            Self::BlackKing => '♚',
+        }
+    }
+
     fn is_minor(self) -> bool {
         IS_MINOR_PIECE[self as usize]
     }
