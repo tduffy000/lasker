@@ -19,6 +19,14 @@ jobs:
       - name: Run unit tests
         run: cargo test --locked
 
+  make-unmake:
+    name: Make and unmake integration tests
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check full game state after every undo at depths 3 and 5
+        run: cargo test --locked --release --test make_unmake -- --include-ignored --show-output
+
   perft:
     runs-on: ubuntu-24.04
     steps:

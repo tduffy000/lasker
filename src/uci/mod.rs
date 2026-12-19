@@ -1,6 +1,6 @@
-use std::io::{self, stdin};
+use std::io::{self, stdin, IsTerminal};
 
-use crate::{perft::run_perft, play::GameState};
+use lasker::{run_perft, GameState};
 
 fn handle_position(mut buf: String) -> GameState {
     let mut whitespace_it = buf.split_ascii_whitespace();
@@ -26,10 +26,23 @@ fn handle_position(mut buf: String) -> GameState {
 
 fn handle_perft(buf: String, pos: &mut GameState) {
     if let Some(depth_str) = buf.split_ascii_whitespace().next_back() {
-        println!("\nevaluating position: {:?}", pos);
+        pos.print_board();
         let depth = depth_str.parse().unwrap();
         let nodes_searched = run_perft(pos, depth);
         println!("\ntotal nodes searched: {nodes_searched}");
+    }
+}
+
+fn handle_show(text: &str, pos: &GameState) {
+    let board = &pos.position.board;
+    let mv = pos.position.legal_moves().find(|mv| {
+        mv.to_string() == text || (mv.castle() && format!("{}{}", mv.from_sq(), mv.to_sq()) == text)
+    });
+    if let Some(mv) = mv {
+        let color = io::stdout().is_terminal() && std::env::var_os("NO_COLOR").is_none();
+        print!("{}", mv.on_board(board, color));
+    } else {
+        println!("No matching move in this position: {text}");
     }
 }
 
@@ -39,7 +52,10 @@ pub fn uci_loop() -> Result<(), io::Error> {
 
     loop {
         let mut buf = String::new();
-        let _ = stdin.read_line(&mut buf);
+        if stdin.read_line(&mut buf)? == 0 {
+            break;
+        }
+        let mut words = buf.split_whitespace();
 
         if buf.trim() == "quit" {
             break;
@@ -47,6 +63,11 @@ pub fn uci_loop() -> Result<(), io::Error> {
             pos = handle_position(buf);
         } else if buf.starts_with("go perft") {
             handle_perft(buf, &mut pos);
+        } else if words.next() == Some("show") {
+            match (words.next(), words.next()) {
+                (Some(text), None) => handle_show(text, &pos),
+                _ => println!("usage: show g1f3"),
+            }
         }
     }
     Ok(())
