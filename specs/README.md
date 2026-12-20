@@ -5,6 +5,7 @@ Browse by domain or filter filenames by month. Use `specs/<domain>/YYYY-MM-<topi
 | Domain | Month | Spec | Status |
 | --- | --- | --- | --- |
 | [Game state](game-state/) | 2026-12 | [Move history and undo](game-state/2026-12-move-history.md) | Implemented |
+| [Move generation](move-generation/) | 2026-12 | [King safety during move generation](move-generation/2026-12-king-attack-info.md) | Implemented |
 
 ## Find a spec
 

@@ -20,7 +20,7 @@ pub fn set_bits(b: u64) -> Vec<usize> {
 pub fn recur_move_search(
     board: &Board,
     color: Color,
-    dirs: &Vec<Direction>,
+    dirs: &[Direction],
     moves: &mut MoveList,
     sq: Square,
     depth: i8,

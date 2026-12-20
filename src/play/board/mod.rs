@@ -5,10 +5,10 @@ use std::convert::TryFrom;
 
 use crate::play::{
     board::bitboard::Bitboard,
-    constants::{BLACK_PIECES, DIRECTIONS, SQUARES, WHITE_PIECES},
+    constants::{BLACK_PIECES, DIRECTIONS, WHITE_PIECES},
     error::{FENParsingError, MoveError, MoveErrorType},
     types::{Color, Piece, Rank, Square},
-    utils::{self, set_bits},
+    utils,
 };
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -229,49 +229,17 @@ impl Board {
         Ok(board)
     }
 
-    fn king_sq(&self, color: Color) -> Square {
+    pub(super) fn king_sq(&self, color: Color) -> Square {
         let king_bb = match color {
             Color::White => self.white_king,
             Color::Black => self.black_king,
         };
-        let set = set_bits(king_bb.0);
-        SQUARES[set[0]]
+        king_bb.into_iter().next().expect("missing king")
     }
 
     pub fn is_king_in_check(&self, color: Color) -> bool {
         let sq = self.king_sq(color);
         return self.is_square_attacked(sq, color.opposing());
-    }
-
-    // TODO (tcd 9/2/24): this also evaluates to true if the king was in check
-    // when the caller called this method, which means it indicates that every
-    // piece is "pinned" when you call it like that
-    pub fn is_square_pinned(&self, sq: &Square) -> bool {
-        if let Some(piece) = self.piece(sq) {
-            let square: Square = *sq;
-            let sq_bb: Bitboard = square.into();
-            let mut future_board: Board = self.clone();
-
-            match piece {
-                Piece::WhitePawn => future_board.white_pawns &= sq_bb.flip(),
-                Piece::WhiteKnight => future_board.white_knights &= sq_bb.flip(),
-                Piece::WhiteBishop => future_board.white_bishops &= sq_bb.flip(),
-                Piece::WhiteRook => future_board.white_rooks &= sq_bb.flip(),
-                Piece::WhiteQueen => future_board.white_queens &= sq_bb.flip(),
-                Piece::WhiteKing => return false,
-                Piece::BlackPawn => future_board.black_pawns &= sq_bb.flip(),
-                Piece::BlackKnight => future_board.black_knights &= sq_bb.flip(),
-                Piece::BlackBishop => future_board.black_bishops &= sq_bb.flip(),
-                Piece::BlackRook => future_board.black_rooks &= sq_bb.flip(),
-                Piece::BlackQueen => future_board.black_queens &= sq_bb.flip(),
-                Piece::BlackKing => return false,
-            }
-
-            let king_sq = self.king_sq(piece.color());
-            future_board.is_square_attacked(king_sq, piece.color().opposing())
-        } else {
-            false
-        }
     }
 
     pub fn is_square_attacked(&self, sq: Square, color: Color) -> bool {
@@ -419,15 +387,5 @@ mod tests {
         let board = Board::from_fen(fen).unwrap();
         assert_eq!(board.king_sq(Color::White), Square::E1);
         assert_eq!(board.king_sq(Color::Black), Square::E8);
-    }
-
-    #[test]
-    fn test_is_square_pinned() {
-        let fen = "rnb1k1nr/pp3ppp/4p3/3NP2Q/1bPP3q/8/PP1B1PPP/R3KBNR";
-        let board = Board::from_fen(fen).unwrap();
-        let pinned = vec![Square::D2, Square::F2, Square::F7];
-        for sq in SQUARES {
-            assert_eq!(pinned.contains(&sq), board.is_square_pinned(&sq));
-        }
     }
 }

@@ -55,21 +55,17 @@ pub fn make_move(mv: Move, state: &mut GameState) -> Result<(), MoveError> {
         position_key: state.position_key,
     };
 
-    if mv.captured().is_some() & !mv.en_passant() {
-        state.position.board.remove_piece(mv.to_sq())?;
-    } else if mv.captured().is_some() & mv.en_passant() {
-        // Captured pawn is on same file as to_sq (ep square), same rank as from_sq (the rank the capturing pawn came from).
-        // dxe6: from_sq=d5 (rank 5), to_sq=e6 (rank 6) -> remove from e5 = to_sq+South. dxe3: from_sq=d4 (rank 4), to_sq=e3 (rank 3) -> remove from e4 = to_sq+North.
-        let ep_sq = state.position.en_passant.ok_or_else(|| {
-            MoveError::new(MoveErrorType::StateMismatch("Expected en_passant".to_string()))
-        })?;
-        let dir = if mv.from_sq().rank() > mv.to_sq().rank() {
-            Direction::North // capturing pawn came from higher rank (e.g. d4->e3), captured is on ep_sq+North
-        } else {
-            Direction::South // capturing pawn came from lower rank (e.g. d5->e6), captured is on ep_sq+South
-        };
-        let capture_sq = Square::from_mailbox_no(ep_sq + dir as i8);
-        let _ = state.position.board.remove_piece(capture_sq)?;
+    if let Some(captured) = mv.captured() {
+        let capture_sq = mv.capture_sq();
+        if mv.en_passant()
+            && (state.position.en_passant != Some(mv.to_sq())
+                || state.position.board.piece(&capture_sq) != Some(captured))
+        {
+            return Err(MoveError::new(MoveErrorType::StateMismatch(
+                "Invalid en passant capture".to_string(),
+            )));
+        }
+        state.position.board.remove_piece(capture_sq)?;
     }
 
     if mv.castle() {
@@ -124,21 +120,9 @@ pub fn unmake_move(mv: Move, state: &mut GameState) -> Result<(), MoveError> {
         ))
     })?;
 
-    // For en passant, restore the captured pawn first (to the empty capture square),
-    // then move the capturing pawn back. Otherwise move_piece(to_sq, from_sq) can
-    // hit "square already taken" when from_sq is still occupied by a friendly pawn
-    // from a sibling branch (e.g. unmake g5->h6 then make h5->g6).
     if mv.en_passant() {
-        // Captured pawn is on same file as to_sq, same rank as from_sq (the rank the capturing pawn came from).
-        // dxe6: from_sq=d5 (rank 5), to_sq=e6 (rank 6) -> captured on e5 = to_sq+South. dxe3: from_sq=d4 (rank 4), to_sq=e3 (rank 3) -> captured on e4 = to_sq+North.
-        let dir = if mv.from_sq().rank() > mv.to_sq().rank() {
-            Direction::North // capturing pawn came from higher rank (e.g. d4->e3), captured is on to_sq+North
-        } else {
-            Direction::South // capturing pawn came from lower rank (e.g. d5->e6), captured is on to_sq+South
-        };
-        let capture_sq = Square::from_mailbox_no(mv.to_sq() + dir as i8);
         let captured_pawn = mv.captured().expect("en passant move has captured piece");
-        state.position.board.add_piece(captured_pawn, capture_sq)?;
+        state.position.board.add_piece(captured_pawn, mv.capture_sq())?;
         state.position.board.move_piece(mv.to_sq(), mv.from_sq())?;
     } else {
         if let Some(piece) = mv.promoted() {
@@ -278,6 +262,15 @@ impl Move {
         }
     }
 
+    /// En passant removes the pawn beside the source, not on the landing square.
+    pub(super) fn capture_sq(&self) -> Square {
+        if self.en_passant() {
+            Square::new(self.to_sq().file(), self.from_sq().rank())
+        } else {
+            self.to_sq()
+        }
+    }
+
     pub fn promoted(&self) -> Option<Piece> {
         let idx = (self.repr >> 16) & 0xF;
         if idx == 0 {
@@ -352,6 +345,20 @@ impl MoveList {
             count: 0,
             pos: 0,
         }
+    }
+
+    /// Filter the remaining moves in place, preserving generation order.
+    pub(super) fn retain(&mut self, keep: impl Fn(Move) -> bool) {
+        let mut end = self.pos;
+        for i in self.pos..self.count {
+            let mv = self.inner[i as usize];
+            if keep(mv) {
+                self.inner[end as usize] = mv;
+                end += 1;
+            }
+        }
+        self.inner[end as usize..self.count as usize].fill(Move::empty());
+        self.count = end;
     }
 
     pub fn sorted(&self) -> MoveList {
