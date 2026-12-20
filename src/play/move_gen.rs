@@ -6,12 +6,34 @@ use super::{
     utils,
 };
 
+/// A single push or ordinary capture has four choices on the last rank.
+fn push_pawn_move(
+    moves: &mut MoveList,
+    color: Color,
+    from: Square,
+    to: Square,
+    captured: Option<Piece>,
+) {
+    if from.rank() == color.pawn_promo_rank() {
+        for kind in [
+            PieceType::Queen,
+            PieceType::Rook,
+            PieceType::Bishop,
+            PieceType::Knight,
+        ] {
+            let promoted = Some(Piece::of(kind, color));
+            moves.push(Move::new(from, to, captured, promoted, false, false, false));
+        }
+    } else {
+        moves.push(Move::new(from, to, captured, None, false, false, false));
+    }
+}
+
 // These generators check movement and occupancy. Position::legal_moves checks
 // each candidate against the same KingAttackInfo.
 pub(super) fn generate_pawn_moves(position: &Position, sq: Square, moves: &mut MoveList) {
     let us = position.side_to_move;
     let board = &position.board;
-    let promoted = (sq.rank() == us.pawn_promo_rank()).then(|| Piece::of(PieceType::Queen, us));
     let step = us.pawn_push_dir() as i8;
     let forward = sq + step;
     if forward >= 0 && !board.sq_taken(Square::from_mailbox_no(forward)) {
@@ -21,15 +43,7 @@ pub(super) fn generate_pawn_moves(position: &Position, sq: Square, moves: &mut M
                 moves.push(Move::new(sq, to, None, None, false, true, false));
             }
         }
-        moves.push(Move::new(
-            sq,
-            Square::from_mailbox_no(forward),
-            None,
-            promoted,
-            false,
-            false,
-            false,
-        ));
+        push_pawn_move(moves, us, sq, Square::from_mailbox_no(forward), None);
     }
 
     let ep_rank = match us {
@@ -44,15 +58,7 @@ pub(super) fn generate_pawn_moves(position: &Position, sq: Square, moves: &mut M
         let to = Square::from_mailbox_no(target);
         if let Some(piece) = board.piece(&to) {
             if piece.color() != us {
-                moves.push(Move::new(
-                    sq,
-                    to,
-                    Some(piece),
-                    promoted,
-                    false,
-                    false,
-                    false,
-                ));
+                push_pawn_move(moves, us, sq, to, Some(piece));
             }
         } else if position.en_passant == Some(to) && to.rank() == ep_rank {
             let pawn = Piece::of(PieceType::Pawn, us.opposing());
@@ -360,10 +366,9 @@ mod tests {
     #[test]
     fn capturing_a_checker_on_the_back_rank_requires_promotion() {
         let moves = pawn_moves("r6k/1P6/8/8/8/8/8/K7 w - -", Square::B7);
-        assert!(!moves.is_empty());
-        assert!(moves
-            .iter()
-            .all(|mv| mv.to_sq() == Square::A8 && mv.promoted().is_some()));
+        let mut names: Vec<_> = moves.iter().map(Move::to_string).collect();
+        names.sort();
+        assert_eq!(names, ["b7a8b", "b7a8n", "b7a8q", "b7a8r"]);
     }
 
     #[test]
