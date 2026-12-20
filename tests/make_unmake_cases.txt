@@ -3,4 +3,5 @@ opening | rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1 | e2e4 g1f3
 castling and rook captures | r3k2r/8/8/8/8/8/8/R3K2R w KQkq - 0 1 | 0-0 0-0-0 a1a8
 white en passant | 7k/8/8/6pP/8/8/8/K7 w - g6 0 2 | h5g6
 black en passant | 7k/8/8/8/6Pp/8/8/K7 b - g3 0 2 | h4g3
-promotions | r3k3/1P6/8/8/8/8/8/4K3 w q - 0 1 | b7b8q b7a8q
+white promotions | r3k3/1P6/8/8/8/8/8/4K3 w q - 0 1 | b7b8q b7b8r b7b8b b7b8n b7a8q b7a8r b7a8b b7a8n
+black promotions | 4k3/8/8/8/8/8/1p6/R3K3 b Q - 0 1 | b2b1q b2b1r b2b1b b2b1n b2a1q b2a1r b2a1b b2a1n

@@ -34,5 +34,12 @@ That pass constructs a capture without a promotion. It counts as a distinct
 move even when the pawn generator has already produced all four promotions.
 
 The [shared legality filter](../specs/move-generation/2026-12-king-attack-info.md)
-removed this second pass. The position now has three moves, including
-`b7a8q`. The three missing underpromotions remain open.
+removed this second pass. That left only the queen promotion and two king moves.
+
+## Resolution
+
+[`push_pawn_move`](../src/play/move_gen.rs#L10) now generates all four choices
+for both pushes and captures. Both reproductions match Stockfish at depth 1,
+with nine moves in the first position and six in the second. The
+[make/unmake cases](../tests/make_unmake_cases.txt) require all eight promotion
+moves for each color, four quiet and four capturing a rook.
