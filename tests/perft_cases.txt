@@ -12,6 +12,13 @@
 3 8/2p5/3p4/KP5r/1R3p1k/8/4P1P1/8 w - - 0 1
 1 7k/8/8/6pP/8/8/8/K7 w - g6 0 2
 
+# En passant from diagnoses/en_passant.md: sideways, exposed rook,
+# capture of a checking pawn, and capture along a pin.
+1 7k/8/4P3/3p4/8/8/8/K7 w - d6 0 2
+1 8/2p5/3p4/KP5r/1R2Pp1k/8/6P1/8 b - e3 0 1
+1 7k/8/8/3pP3/4K3/8/8/8 w - d6 0 2
+1 7k/2b5/8/3pP3/5K2/8/8/8 w - d6 0 2
+
 # Underpromotion and queenside castling blocked on b1
 1 4k3/P7/8/8/8/8/8/4K3 w - - 0 1
 1 4k3/8/8/8/8/8/8/RN2K3 w Q - 0 1

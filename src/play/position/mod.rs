@@ -1,3 +1,5 @@
+mod king_attack_info;
+
 use super::{
     board::Board,
     error::FENParsingError,
@@ -5,6 +7,7 @@ use super::{
     r#move::MoveList,
     types::{CastlingRights, Color, PieceType, Square},
 };
+use king_attack_info::KingAttackInfo;
 
 #[derive(Debug, Clone, PartialEq, PartialOrd, Eq, Ord)]
 pub struct Position {
@@ -70,19 +73,25 @@ impl Position {
     }
 
     pub fn legal_moves(&self) -> MoveList {
+        let attacks = KingAttackInfo::new(self);
+        let mut moves = self.pseudo_legal_moves();
+        moves.retain(|mv| attacks.is_legal(self, mv));
+        moves
+    }
+
+    fn pseudo_legal_moves(&self) -> MoveList {
         let color = self.side_to_move;
         let mut moves = MoveList::empty();
 
         for piece in self.board.pieces(color) {
             for sq in self.board.bitboard(piece) {
                 if piece.piece_type() == PieceType::Pawn {
-                    move_gen::generate_pawn_moves(&self, sq, &mut moves);
+                    move_gen::generate_pawn_moves(self, sq, &mut moves);
                 } else {
-                    move_gen::generate_moves(&self, piece, sq, &mut moves);
+                    move_gen::generate_moves(self, piece, sq, &mut moves);
                 }
             }
         }
-        move_gen::add_pawn_captures_of_checkers(self, &mut moves);
         moves
     }
 
@@ -117,6 +126,40 @@ mod tests {
     }
 
     #[test]
+    fn pinned_pieces_can_stay_on_the_pin_line() {
+        for (fen, from, expected) in [
+            (
+                "4r2k/8/8/8/8/8/4P3/4K3 w - -",
+                Square::E2,
+                &["e2e3", "e2e4"][..],
+            ),
+            (
+                "4r2k/8/8/8/8/8/4R3/4K3 w - -",
+                Square::E2,
+                &["e2e3", "e2e4", "e2e5", "e2e6", "e2e7", "e2e8"][..],
+            ),
+            ("4r2k/8/8/8/8/8/4N3/4K3 w - -", Square::E2, &[][..]),
+        ] {
+            let pos = Position::from_fen(fen).unwrap();
+            let mut moves: Vec<_> = pos
+                .legal_moves()
+                .filter(|m| m.from_sq() == from)
+                .map(|m| m.to_string())
+                .collect();
+            moves.sort();
+            assert_eq!(moves, expected, "{}", fen);
+        }
+    }
+
+    #[test]
+    fn double_check_only_allows_king_moves() {
+        let pos = Position::from_fen("4r2k/8/8/8/1b6/8/8/R3K3 w - -").unwrap();
+        let moves = pos.legal_moves();
+        assert!(moves.count() > 0);
+        assert!(moves.into_iter().all(|mv| mv.from_sq() == Square::E1));
+    }
+
+    #[test]
     fn test_legal_moves() {
         let mut moves: Vec<_> = Position::default()
             .legal_moves()
@@ -126,9 +169,8 @@ mod tests {
         assert_eq!(
             moves,
             [
-                "a2a3", "a2a4", "b1a3", "b1c3", "b2b3", "b2b4", "c2c3", "c2c4",
-                "d2d3", "d2d4", "e2e3", "e2e4", "f2f3", "f2f4", "g1f3", "g1h3",
-                "g2g3", "g2g4", "h2h3", "h2h4",
+                "a2a3", "a2a4", "b1a3", "b1c3", "b2b3", "b2b4", "c2c3", "c2c4", "d2d3", "d2d4",
+                "e2e3", "e2e4", "f2f3", "f2f4", "g1f3", "g1h3", "g2g3", "g2g4", "h2h3", "h2h4",
             ]
         );
     }
